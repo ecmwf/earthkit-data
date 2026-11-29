@@ -14,8 +14,9 @@ coordinates, the scalar and unsupported fallbacks) and the inference of the
 grid a variable lives on are done by :mod:`earthkit.geo.grids.xarray`. This
 module extends it with what only earthkit-data needs: the non-geography
 coordinates its field metadata is built from (time, step, date, level and
-ensemble), their classification from a flavour's ``rules``, and the
-earthkit-data interface of the grids (see :mod:`~.grid_adapter`).
+ensemble) and their classification from a flavour's ``rules``. The grids the
+guesser hands out are the earthkit-geo ones; the reader presents them with the
+earthkit-data interface (see :mod:`~.grid_adapter`).
 """
 
 import logging
@@ -36,7 +37,6 @@ from .coordinates import (
     StepCoordinate,
     TimeCoordinate,
 )
-from .grid_adapter import XarrayGrid
 
 LOG = logging.getLogger(__name__)
 
@@ -77,27 +77,6 @@ class CoordinateGuesser(GeoCoordinateGuesser):
             return DefaultCoordinateGuesser(ds)
         else:
             return FlavourCoordinateGuesser(ds, flavour)
-
-    def grid(self, coordinates: Any, variable: Any) -> XarrayGrid:
-        """Determines the grid type for the given coordinates and variable.
-
-        The grid is the one earthkit-geo derives for the coordinates, seen
-        through the earthkit-data interface (see :class:`~.grid_adapter.XarrayGrid`).
-
-        Parameters
-        ----------
-        coordinates : Any
-            The coordinates to determine the grid from.
-        variable : Any
-            The variable to determine the grid from.
-
-        Returns
-        -------
-        XarrayGrid
-            The determined grid.
-        """
-        grid = super().grid(coordinates, variable)
-        return XarrayGrid(latlon_grid=grid.latlon_grid, xy_grid=grid.xy_grid)
 
     def _guess_non_geo(self, c: xr.DataArray, attributes: CoordinateAttributes) -> Optional[Coordinate]:
         """Classify a coordinate that carries no geography.

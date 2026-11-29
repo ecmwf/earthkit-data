@@ -19,8 +19,29 @@ class XArrayGeography(GeographyBase):
     def __init__(self, owner, selection):
         self.owner = owner
         self.selection = selection
-        # By now, the only dimensions should be latitude and longitude
-        self._shape = tuple(list(self.selection.shape)[-2:])
+
+        # By now, the only dimensions should be the grid's: latitude and
+        # longitude, or the one dimension of the points of a grid indexed by a
+        # CF reduced Gaussian or HEALPix point index. Whatever else the
+        # selection still holds is a dimension of size 1 the fields were not
+        # split by, and the points of a 1D grid are the values of the field:
+        # their count, not a shape of two dimensions. The grid names the
+        # dimensions it is indexed by, in the order it holds its points in
+        # (see earthkit.geo.grids.xarray.XarrayGrid.variable_dims), and the
+        # shape of the geography is the size of those named dimensions: the
+        # singleton dimensions of the selection are not among them wherever
+        # they sit. The geography can also be built without an owner to hold
+        # the grid, or over a selection which does not name its dimensions, and
+        # then the last two dimensions of the selection are all there is to go
+        # by.
+        grid = getattr(self.owner, "grid", None)
+        grid_dims = getattr(grid, "variable_dims", None)
+        sizes = getattr(self.selection, "sizes", None)
+        if grid_dims and sizes is not None and all(dim in sizes for dim in grid_dims):
+            self._shape = tuple(sizes[dim] for dim in grid_dims)
+        else:
+            self._shape = tuple(self.selection.shape[-2:])
+
         if math.prod(self._shape) != math.prod(self.selection.shape):
             name = self.owner.name if self.owner and hasattr(self.owner, "name") else None
             raise ValueError(
@@ -66,12 +87,30 @@ class XArrayGeography(GeographyBase):
         return self.owner.grid.bbox
 
     def unique_grid_id(self):
-        r"""str: Return the unique id of the grid."""
+        r"""str: Return the unique id of the grid.
+
+        The uid of the eckit grid of :meth:`grid` when there is one; the shape,
+        as it used to be, when the grid has no eckit grid to identify it by.
+        """
+        grid = self.grid()
+        if grid is not None:
+            return grid.uid
+
         return f"{self.shape()}"
 
     def grid_spec(self):
-        r"""Return the grid specification."""
-        pass
+        r"""Return the grid specification.
+
+        The gridspec earthkit-geo detects for the variable, or None: None also
+        when its spec does not number the field's values in the order of the
+        data (see
+        :attr:`earthkit.data.readers.xarray.grid_adapter.XarrayGrid.grid_spec`).
+        """
+        grid = getattr(self.owner, "grid", None)
+        if grid is None:
+            return None
+
+        return grid.grid_spec
 
     def grid_type(self):
         r"""Return the grid specification."""
@@ -82,8 +121,19 @@ class XArrayGeography(GeographyBase):
         return self.bounding_box().as_tuple()
 
     def grid(self):
-        r"""Return the area of the grid."""
-        pass
+        r"""Return the eckit grid of the field.
+
+        One eckit :class:`~eckit.geo.Grid` per xarray grid, built from
+        :meth:`grid_spec` on first use and shared by all the fields of the
+        variable. None when there is no spec to build a grid from, when the spec
+        does not number the field's values or when eckit grid support is not
+        available.
+        """
+        grid = getattr(self.owner, "grid", None)
+        if grid is None:
+            return None
+
+        return grid.eckit_grid
 
     # @classmethod
     # def from_dict(*args, **kwargs):
