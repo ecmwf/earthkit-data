@@ -20,11 +20,41 @@ from earthkit.data.indexing.indexed import IndexFieldListBase
 
 # from .field import EmptyFieldList
 from .flavour import CoordinateGuesser
+from .grid_adapter import XarrayGrid
 from .patch import patch_dataset
 from .time import Time
 from .variable import FilteredVariable, Variable
 
 LOG = logging.getLogger(__name__)
+
+
+def _mark_grid_dims(grid: Any, coordinates: List[Any]) -> None:
+    """Mark the dimensions a grid is indexed by as the geography of the variable.
+
+    A grid detected from a CF grid mapping rather than from the coordinates is
+    indexed by the dimension the mapping numbers its points by, and that
+    dimension is no latitude, longitude, x or y: the guesser classifies it as
+    the unsupported coordinate it is. :class:`~.variable.Variable` splits the
+    fields of a variable by its coordinates alone, so unless the point index is
+    made a grid dimension before the variable is built, every point of the grid
+    becomes a field of its own.
+
+    Parameters
+    ----------
+    grid : Any
+        The grid detected for the variable, providing the names of the
+        dimensions it indexes its points by.
+    coordinates : List[Any]
+        The coordinates of the variable to mark the grid dimensions in. The
+        coordinate of a dimension the grid holds is left with ``is_grid`` true.
+    """
+    dims = {str(d) for d in (grid.variable_dims or ())}
+    if not dims:
+        return
+
+    for c in coordinates:
+        if c.is_dim and not c.is_grid and not c.is_point and dims & set(map(str, c.variable.dims)):
+            c.is_grid = True
 
 
 class XArrayFieldList(IndexFieldListBase):
@@ -204,11 +234,30 @@ class XArrayFieldList(IndexFieldListBase):
             grid_coords: int = sum(1 for c in coordinates if c.is_grid)
             # assert grid_coords <= 2, [c for c in coordinates if c.is_grid]
 
-            if grid_coords < 2:
-                LOG.debug("Skipping %s (not 2D): %s", variable, [(c, c.is_grid, c.is_dim) for c in coordinates])
-                continue
+            # The points of a CF reduced Gaussian or HEALPix grid are numbered by
+            # the variable's grid mapping rather than described by lat/lon
+            # coordinates, and a variable which carries both is located by the
+            # mapping: it says more about the grid the data sits on than
+            # coordinates of its own do. Only when the mapping describes no grid
+            # do the coordinates decide, exactly as in
+            # :func:`earthkit.geo.grids.xarray.variables`, and a variable with
+            # fewer than two grid coordinates is then skipped.
+            geo_grid = guess.reduced_gaussian_grid(variable)
+            if geo_grid is None:
+                geo_grid = guess.healpix_grid(variable)
 
-            grid = guess.grid(coordinates, variable)
+            if geo_grid is None:
+                if grid_coords < 2:
+                    LOG.debug("Skipping %s (not 2D): %s", variable, [(c, c.is_grid, c.is_dim) for c in coordinates])
+                    continue
+
+                geo_grid = guess.grid(coordinates, variable)
+            else:
+                # the point index is the variable's geography: it has to count as
+                # one before the variable splits its fields (see _mark_grid_dims)
+                _mark_grid_dims(geo_grid, coordinates)
+
+            grid: XarrayGrid = XarrayGrid(geo_grid)
 
             # TODO: refactor
             def _check_values_geo() -> None:

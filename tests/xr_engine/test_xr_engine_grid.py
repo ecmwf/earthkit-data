@@ -18,6 +18,7 @@ import yaml
 from earthkit.data import from_source
 from earthkit.data.utils import ensure_iterable
 from earthkit.data.utils.testing import IN_GITHUB, earthkit_remote_test_data_file, earthkit_test_data_file
+from earthkit.data.xr_engine.grid import Grid, TensorGrid
 
 
 def to_tuple(x):
@@ -124,3 +125,36 @@ def test_xr_engine_different_grids(allow_holes, lazy_load):
     ds = from_source("url", url).to_fieldlist()
     with pytest.raises(ValueError, match="Fields do not have the same grid geometry"):
         ds.to_xarray(allow_holes=allow_holes, lazy_load=lazy_load)
+
+
+@pytest.mark.long_test
+@pytest.mark.download
+@pytest.mark.cache
+def test_xr_engine_grid_regular_xy():
+    # A netCDF field on a projected grid with only x/y coordinates reports the
+    # earthkit-geo grid type "regular_xy": Grid.make has no special case for
+    # it and keeps the generic Grid, whose lat/lon come from the geography and
+    # so describe the projection plane mesh on the field's own (y, x) dims.
+    ds = from_source(
+        "url",
+        earthkit_remote_test_data_file("grids", "xr", "polar_stereo_north_amsr2.nc"),
+    ).to_fieldlist()
+
+    f = ds[0]
+    assert f.geography.grid_type() == "regular_xy"
+
+    grid = Grid.make(f)
+    assert type(grid) is Grid
+    assert grid.is_spectral() is False
+
+    lat, lon = grid.latlons(f.shape)
+    assert lat.shape == (1792, 1216)
+    assert lon.shape == (1792, 1216)
+    assert np.allclose(lat, f.geography.latitudes())
+    assert np.allclose(lon, f.geography.longitudes())
+
+    dims, coords, coords_dim = TensorGrid.build(f, False)
+    assert dims == {"y": 1792, "x": 1216}
+    assert set(coords) == {"latitude", "longitude"}
+    assert coords_dim["latitude"] == ("y", "x")
+    assert coords_dim["longitude"] == ("y", "x")

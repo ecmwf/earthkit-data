@@ -17,6 +17,7 @@ from earthkit.data.utils import projections
 from earthkit.data.utils.testing import (
     earthkit_examples_file,
     earthkit_remote_examples_file,
+    earthkit_remote_test_data_file,
     earthkit_test_data_file,
 )
 
@@ -419,6 +420,59 @@ def test_netcdf_geography_1d_1(lat_name, lon_name):
         assert np.allclose(lon, coords[lon_name][1])
 
 
+@pytest.mark.parametrize("extra_after", [True, False])
+def test_netcdf_geography_1d_singleton_dim(extra_after):
+    # the geography of a 1D point grid is the point dimension of the grid, not
+    # the last dimension of the selection: a second, singleton dimension the
+    # fields were not split by keeps the field the grid's points wherever it
+    # sits
+    #
+    # Dimensions without coordinates: points, extra
+    # Coordinates:
+    #     lat      (points) 50 40 30
+    #     lon      (points) 0 10 20
+    # Data variables:
+    #     a        (points, extra) or (extra, points)
+
+    import xarray as xr
+
+    lat = np.array([50, 40, 30])
+    lon = np.array([0, 10, 20])
+    values = np.array([11, 12, 13])
+
+    dims = ("points", "extra") if extra_after else ("extra", "points")
+    ds_in = xr.Dataset(
+        {"a": xr.Variable(dims, values.reshape((3, 1) if extra_after else (1, 3)))},
+        coords={"lat": ("points", lat), "lon": ("points", lon)},
+    )
+
+    ds = from_object(ds_in).to_fieldlist()
+    assert len(ds) == 1
+
+    f = ds[0]
+
+    # the shape is the point dimension of the grid, not the shape of the
+    # selection, and the values number the points in the order of that dimension
+    assert f.geography.shape() == (3,)
+    assert f.shape == (3,)
+    assert np.allclose(f.geography.latitudes(), lat)
+    assert np.allclose(f.geography.longitudes(), lon)
+
+    lat_, lon_ = f.geography.latlons()
+    assert lat_.shape == (3,)
+    assert np.allclose(lat_, lat)
+    assert np.allclose(lon_, lon)
+
+    # the field's values are the points of the grid, flat or in the geography's
+    # shape, whichever way they are asked for
+    assert np.allclose(f.values, values)
+    assert f.to_numpy().shape == (3,)
+    assert np.allclose(f.to_numpy(), values)
+
+    north, west, south, east = f.geography.bounding_box().as_tuple()
+    assert (north, west, south, east) == (50, 0, 30, 20)
+
+
 @pytest.mark.skip(reason="To be seen if lat-lon as variables have to be supported")
 @pytest.mark.parametrize("lat_name,lon_name", [("lat", "lon"), ("latitude", "longitude")])
 def test_netcdf_geography_1d_2(lat_name, lon_name):
@@ -503,6 +557,347 @@ def test_netcdf_geography_cordex():
         ])
         for i, point in enumerate(pos):
             assert np.isclose(lat[point], ref[i]), f"{i=}, {point=}"
+
+
+def test_netcdf_grid_type_latlon():
+    # A projected or rotated grid which also holds its own lat/lon keeps the
+    # earthkit-geo type of that lat/lon grid: the lat/lon grid wins over the
+    # x/y grid, so these report the same as before the x/y grids were typed.
+    ds = from_source("file", earthkit_examples_file("test.nc")).to_fieldlist()
+    assert ds[0].geography.grid_type() == "regular-ll"
+
+    ds = from_source("file", earthkit_test_data_file("cordex.nc")).to_fieldlist()
+    assert ds[0].geography.grid_type() == "unstructured"
+
+
+@pytest.mark.long_test
+@pytest.mark.download
+@pytest.mark.cache
+def test_netcdf_grid_type_xy_only_projected():
+    # A projected grid held only as its 1D x/y coordinates, with no lat/lon
+    # variables of its own: the grid type is the eckit-geo type earthkit-geo
+    # detects for it, "regular_xy" for this regular mesh of the projection
+    # plane (it used to be None, which only the lat/lon grid could give).
+    ds = from_source(
+        "url",
+        earthkit_remote_test_data_file("grids", "xr", "polar_stereo_north_amsr2.nc"),
+    ).to_fieldlist()
+
+    assert len(ds) == 1
+
+    f = ds[0]
+    assert f.geography.shape() == (1792, 1216)
+    assert f.geography.grid_type() == "regular_xy"
+    assert f.geography.to_dict()["grid_type"] == "regular_xy"
+    assert f.get("geography.grid_type") == "regular_xy"
+
+    lat, lon = f.geography.latlons()
+
+    assert isinstance(lat, np.ndarray)
+    assert isinstance(lon, np.ndarray)
+    assert lat.shape == (1792, 1216)
+    assert lon.shape == (1792, 1216)
+
+    pos = [(0, 0), (0, -1), (-1, 0), (-1, -1)]
+
+    ref = np.array([33.9555563174833, 34.376025260359775, 31.010026816571774, 31.39475521463545])
+    for i, point in enumerate(pos):
+        assert np.isclose(lat[point], ref[i]), f"{i=}, {point=}"
+
+    ref = np.array([-80.733592444807, -9.978773626906701, 168.34239461727978, 102.34687929056817])
+    for i, point in enumerate(pos):
+        assert np.isclose(lon[point], ref[i]), f"{i=}, {point=}"
+
+    # the field list still converts back to xarray
+    xr_ds = ds.to_xarray()
+    assert set(["z", "x", "y"]).issubset(set(xr_ds.variables))
+    assert xr_ds["z"].shape == (1792, 1216)
+
+
+# the CF reduced Gaussian files of the test data server: the data variable is
+# indexed by a "reduced_gaussian_index" dimension and describes its grid with a
+# "reduced_gaussian" grid mapping, and holds no latitudes or longitudes of its
+# own. The reader detects the grid the way earthkit-geo's loader does, out of the
+# mapping, and makes one field of the whole set of points the file's index
+# numbers, in the order of that index. The points of the global grids are the
+# eckit grid's ones, which for an area crossing the Greenwich meridian run from
+# negative to positive longitudes; a subset which is neither the global grid nor
+# one of its areas is held as the unstructured scatter of its points.
+#
+#   file, points, grid_type, (first lat, first lon), (last lat, last lon),
+#   bounding box (north, west, south, east)
+CF_REDUCED_GAUSSIAN_FILES = [
+    (
+        "t2m_O32.nc",
+        5248,
+        "reduced_gg",
+        (87.86379883923259, 0.0),
+        (-87.86379883923259, 342.0),
+        (87.86379883923259, 0.0, -87.86379883923259, 357.5),
+    ),
+    (
+        "t2m_N16.nc",
+        1688,
+        "reduced_gg",
+        (85.76058712044379, 0.0),
+        (-85.76058712044379, 342.0),
+        (85.76058712044379, 0.0, -85.76058712044379, 354.375),
+    ),
+    (
+        "t2m_O32_area_east.nc",
+        75,
+        "reduced_gg",
+        (59.9970201084913, 12.0),
+        (32.091943881744, 39.6),
+        (59.9970201084913, 10.0, 32.091943881744, 40.0),
+    ),
+    (
+        "t2m_O32_area_cross0.nc",
+        123,
+        "reduced_gg",
+        (59.9970201084913, 0.0),
+        (32.091943881744, -3.5999999999999996),
+        (59.9970201084913, -10.0, 32.091943881744, 40.0),
+    ),
+    (
+        "t2m_N80_area_cross0.nc",
+        947,
+        "reduced_gg",
+        (59.99951849704043, 0.0),
+        (30.8409554950018, -1.1999999999999984),
+        (59.99951849704043, -10.0, 30.8409554950018, 40.0),
+    ),
+    (
+        "t2m_O32_selective.nc",
+        852,
+        "unstructured",
+        (20.929574254489516, 142.75862068965517),
+        (-43.25419466535094, 291.42857142857144),
+        (20.929574254489516, 0.0, -43.25419466535094, 357.5),
+    ),
+    (
+        "t2m_N80_selective.nc",
+        5155,
+        "unstructured",
+        (25.23351383632434, 248.625),
+        (-45.42027862654826, 289.6875),
+        (25.23351383632434, 0.0, -45.42027862654826, 358.875),
+    ),
+]
+
+
+@pytest.mark.long_test
+@pytest.mark.download
+@pytest.mark.cache
+@pytest.mark.parametrize("name,points,grid_type,first,last,bbox", CF_REDUCED_GAUSSIAN_FILES)
+def test_netcdf_cf_reduced_gaussian(name, points, grid_type, first, last, bbox):
+    path = earthkit_remote_test_data_file("grids", "xr", name)
+
+    ds = from_source("url", path).to_fieldlist()
+
+    # the point index is geography: not a dimension to make a field per value of
+    assert len(ds) == 1
+
+    f = ds[0]
+    assert f.geography.shape() == (points,)
+    assert f.shape == (points,)
+    assert f.geography.grid_type() == grid_type
+    assert f.geography.to_dict()["grid_type"] == grid_type
+
+    lat, lon = f.geography.latlons()
+    assert lat.shape == (points,)
+    assert lon.shape == (points,)
+
+    # the points are the ones of the grid earthkit-geo detects for the mapping,
+    # in the order the file's index numbers them
+    assert np.isclose(lat[0], first[0])
+    assert np.isclose(lon[0], first[1])
+    assert np.isclose(lat[-1], last[0])
+    assert np.isclose(lon[-1], last[1])
+
+    north, west, south, east = f.geography.area()
+    assert np.isclose(north, bbox[0])
+    assert np.isclose(west, bbox[1])
+    assert np.isclose(south, bbox[2])
+    assert np.isclose(east, bbox[3])
+
+    # the values number the points of the grid: the field holds the file's values,
+    # in the order of the file's index
+    values = ds.to_xarray()["air_temperature"].values
+    assert np.allclose(f.to_numpy(flatten=True), values.reshape(-1))
+
+    # and the field still converts back to xarray
+    out = f.to_xarray()
+    assert out["air_temperature"].shape == (points,)
+
+
+# the CF HEALPix files of the server: the cells of the data variable are numbered
+# by a "healpix_index" dimension and a "healpix" grid mapping. The file also holds
+# the centre of every cell as a 1D latitude and longitude, but the mapping says
+# more about the grid the data sits on, so the reader takes the grid from the
+# mapping, as earthkit-geo's loader does: the field is the whole sphere of the
+# mapping, 12 x 4**2 cells at refinement level 2, and its grid type is the eckit
+# type of a HEALPix grid rather than the "unstructured" one the coordinates alone
+# would give. The mapping's grid is also what the field's gridspec, eckit grid
+# and unique grid id come from.
+@pytest.mark.long_test
+@pytest.mark.download
+@pytest.mark.cache
+@pytest.mark.parametrize(
+    "name,first,spec",
+    [
+        ("cf_healpix_ring.nc", 78.28406, {"grid": "H4"}),
+        ("cf_healpix_nested.nc", 9.59407, {"grid": "H4", "order": "nested"}),
+    ],
+)
+def test_netcdf_cf_healpix(name, first, spec):
+    path = earthkit_remote_test_data_file("grids", "xr", name)
+
+    ds = from_source("url", path).to_fieldlist()
+
+    assert len(ds) == 1
+
+    f = ds[0]
+    assert f.geography.shape() == (192,)
+    assert f.shape == (192,)
+    assert f.geography.grid_type() == "HEALPix"
+
+    # the points are readable more than once, as for any other grid
+    lat, lon = f.geography.latlons()
+    assert lat.shape == (192,)
+    assert lon.shape == (192,)
+    assert np.isclose(lat[0], first)
+    assert np.allclose(f.geography.latitudes(), lat)
+
+    # the cell centres of the eckit HEALPix grid are the ones the file holds, and
+    # the values number them in the order of the file's index
+    xr_ds = ds.to_xarray()
+    assert np.allclose(lat, xr_ds["latitude"].values)
+    assert np.allclose(lon % 360.0, xr_ds["longitude"].values % 360.0)
+
+    assert np.allclose(f.to_numpy(flatten=True), xr_ds["air_temperature"].values)
+
+    # the whole sphere of the mapping, as the eckit grid that describes it holds it
+    north, west, south, east = f.geography.area()
+    assert np.isclose(north, 78.28414760510762)
+    assert np.isclose(west, 0.0)
+    assert np.isclose(south, -78.28414760510762)
+    assert np.isclose(east, 348.75)
+
+    assert f.geography.grid_spec() == spec
+    grid = f.geography.grid()
+    assert grid is not None
+    assert f.geography.unique_grid_id() == grid.uid
+
+
+# the geography of an xarray field is hybrid: its latitudes, longitudes, x, y,
+# projection and shape come from the xarray grid, but its grid spec is the one
+# earthkit-geo detects for the variable, and its eckit grid and unique grid id
+# are built from that spec (see
+# :attr:`earthkit.data.readers.xarray.grid_adapter.XarrayGrid.grid_spec`). A
+# spec which does not number the field's values in the order of the data — the
+# one of a wrapped regular lat/lon grid, which reports a ``repeated_lon_dim``,
+# or of a reduced Gaussian sub-area crossing the Greenwich meridian, which
+# reports a ``point_order`` — is therefore suppressed, and so is the grid and
+# the id built from it: the field then has no spec, no grid, and keeps the
+# shape as its unique grid id.
+GRID_SPEC_FILES = [
+    # a global reduced Gaussian grid: the spec of its grid mapping
+    ("t2m_O32.nc", {"grid": "O32"}),
+    # a HEALPix grid: the spec of its grid mapping
+    ("cf_healpix_nested.nc", {"grid": "H4", "order": "nested"}),
+    # a selective sub-area of a reduced Gaussian grid: earthkit-geo detects no
+    # grid spec at all, the points are an unstructured scatter
+    ("t2m_O32_selective.nc", None),
+    # a reduced Gaussian sub-area crossing the Greenwich meridian: its spec
+    # would number the points in the eckit order, not the one of the file
+    ("t2m_O32_area_cross0.nc", None),
+    # a regular lat/lon grid holding both edges of the globe: the last column
+    # of its longitudes repeats the first, and the spec would count it once
+    ("lai_subarea_latlon_1_per_30_jminus.nc", None),
+]
+
+
+@pytest.mark.long_test
+@pytest.mark.download
+@pytest.mark.cache
+@pytest.mark.parametrize("name,spec", GRID_SPEC_FILES)
+def test_netcdf_grid_spec(name, spec):
+    path = earthkit_remote_test_data_file("grids", "xr", name)
+
+    ds = from_source("url", path).to_fieldlist()
+
+    f = ds[0]
+    assert f.geography.grid_spec() == spec
+
+    grid = f.geography.grid()
+    if spec is None:
+        assert grid is None
+        assert f.geography.unique_grid_id() == f"{f.geography.shape()}"
+    else:
+        assert grid is not None
+        uid = f.geography.unique_grid_id()
+        assert uid == grid.uid
+        assert uid != f"{f.geography.shape()}"
+
+        # the spec is the grid's own: modifying it leaves the grid unchanged
+        f.geography.grid_spec()["grid"] = "not the spec"
+        assert f.geography.grid_spec() == spec
+
+
+def test_netcdf_grid_spec_regular_latlon():
+    # a plain regular lat/lon field of the local test data: a spec, an eckit
+    # grid and an id as much as a reduced Gaussian one has, and the eckit grid
+    # is made once and read again from the cache
+    ds = from_source("file", earthkit_test_data_file("test_single.nc")).to_fieldlist()
+
+    f = ds[0]
+    assert f.geography.grid_spec() == {"grid": [30.0, 30.0], "area": [90.0, 0.0, -90.0, 330.0]}
+
+    grid = f.geography.grid()
+    assert grid is not None
+    assert f.geography.grid() is grid
+    assert f.geography.unique_grid_id() == grid.uid
+
+
+def test_netcdf_grid_spec_shared_by_variable():
+    # the fields of one variable share one earthkit-geo grid, so they share the
+    # one eckit grid built from its spec: it is cached on the grid, not on the
+    # field. (efas.nc has three fields but one per variable; this makes the two
+    # fields of one variable the same way.)
+    import xarray as xr
+
+    dims = {"level": 2, "lat": 3, "lon": 3}
+    coords = {
+        "level": np.array([700.0, 500.0]),
+        "lat": np.array([50.0, 40.0, 30.0]),
+        "lon": np.array([0.0, 10.0, 20.0]),
+    }
+    data = np.arange(18.0).reshape(2, 3, 3)
+
+    ds = from_object(xr.Dataset({"a": xr.Variable(dims, data)}, coords=coords)).to_fieldlist()
+    assert len(ds) == 2
+
+    grid = ds[0].geography.grid()
+    assert grid is not None
+    assert ds[1].geography.grid() is grid
+    assert ds[0].geography.unique_grid_id() == ds[1].geography.unique_grid_id()
+
+
+def test_netcdf_grid_spec_without_eckit_grid(monkeypatch):
+    # without eckit grid support there is no eckit grid and the unique grid id
+    # falls back to the shape, but the spec earthkit-geo detected is still the
+    # field's own
+    from earthkit.data.utils.grid import ECKIT_GRID_SUPPORT
+
+    monkeypatch.setattr(ECKIT_GRID_SUPPORT, "has_grid", False)
+
+    ds = from_source("file", earthkit_test_data_file("test_single.nc")).to_fieldlist()
+
+    f = ds[0]
+    assert f.geography.grid_spec() == {"grid": [30.0, 30.0], "area": [90.0, 0.0, -90.0, 330.0]}
+    assert f.geography.grid() is None
+    assert f.geography.unique_grid_id() == f"{f.geography.shape()}"
 
 
 if __name__ == "__main__":
