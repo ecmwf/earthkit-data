@@ -45,7 +45,6 @@ import pytest
 from earthkit.data import from_source
 from earthkit.data.utils.testing import earthkit_remote_test_data_file
 
-INF = float("inf")
 NAN = float("nan")
 
 # the corner order used by the tables below: (0, 0), (0, -1), (-1, 0), (-1, -1)
@@ -65,6 +64,7 @@ KNOWN_KEYS = {
     "last",
     "centre",
     "first_row",
+    "n_nan",
 }
 
 
@@ -93,6 +93,18 @@ def _check_values(expected, got, what):
         assert got == expected, f"{what}: {got} != {expected}"
 
 
+def _check_coord(got, expected, what):
+    """Compare one coordinate the table states as a number: an expected NaN
+    asks for a NaN — earthkit-geo's answer for an invalid point, and NaN equals
+    nothing, not even itself, so no approx could check it.
+    """
+    if np.isnan(expected):
+        assert np.isnan(got), f"{what}: expected NaN, got {got}"
+    else:
+        assert np.isfinite(got), f"{what}: expected {expected}, got {got}"
+        assert got == pytest.approx(expected, abs=1e-6), f"{what}: {got} != {expected}"
+
+
 # --------------------------------------------------------------------------------------
 # the table: one case per netCDF file of test-data/grids/xr
 #
@@ -102,8 +114,10 @@ def _check_values(expected, got, what):
 #   shape        geography shape of every field: 2D for a grid of two dimensions,
 #                (npoints,) for a grid indexed by a point index
 #   grid_type    the grid type every field reports: earthkit-geo's grid type, the
-#                type of the lat/lon grid when the file holds one, even when the
-#                grid detected from the mapping is a regular_xy one
+#                type of the lat/lon grid when the file holds a usable one, even
+#                when the grid detected from the mapping is a regular_xy one; a
+#                lat/lon grid of nothing but fill is not usable and the type of
+#                the detected grid stands
 #   spec         the field's gridspec, or None: None where earthkit-geo detects
 #                none, and where its spec would not number the field's values in
 #                the order of the data (repeated_lon_dim, point_order: see the
@@ -113,21 +127,27 @@ def _check_values(expected, got, what):
 #                checks in the tests named per file
 #   bbox         area(): (north, west, south, east), the extrema of the field's
 #                valid points — those whose latitude is finite and within
-#                [-90, 90] and whose longitude is finite, the rest (the
-#                infinities past the limb of a geostationary disk, an unmasked
-#                netCDF fill value of 9.97e36) bounding nothing — with the
-#                longitudes normalised modulo 360 by earthkit-data's
-#                BoundingBox (src/earthkit/data/utils/bbox.py); a field with no
-#                valid point has the invalid box, all its values NaN, stated
-#                here as a tuple of NaN
+#                [-90, 90] and whose longitude is finite, the rest (the NaN
+#                earthkit-geo makes of a point past the limb of a geostationary
+#                disk and of a coordinate held as the netCDF fill value) bounding
+#                nothing — with the longitudes normalised modulo 360 by
+#                earthkit-data's BoundingBox (src/earthkit/data/utils/bbox.py);
+#                a field with no valid point has the invalid box, all its values
+#                NaN, stated here as a tuple of NaN
 #   corner_lat   latitudes of the four corners of a 2D grid: (0, 0), (0, -1),
-#   corner_lon   (-1, 0), (-1, -1)
-#   first/last   (lat, lon) of the first and last point of the field
+#   corner_lon   (-1, 0), (-1, -1); an expected NaN asks for a NaN point
+#   first/last   (lat, lon) of the first and last point of the field; likewise
 #   first_row    n, lat, lon step: the first parallel of a reduced Gaussian grid,
 #                a full row of n points at one latitude, n steps of 360/n degrees
 #                from Greenwich
 #   centre       (index, lat, lon) of a valid point in the middle of a disk whose
 #                edges are beyond the limb
+#   n_nan        the NaN points of the field's coordinates: what earthkit-geo
+#                answers for a point it cannot place — off the disk of a
+#                geostationary projection, or a coordinate held as the netCDF
+#                fill value — where the file or pyproj held an infinity or the
+#                fill itself; the longitudes are NaN at the same points as the
+#                latitudes; a case naming no n_nan has none
 
 GRID_XR_FILES = [
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
@@ -771,58 +791,77 @@ GRID_XR_FILES = [
         first=(23.800850702609715, 139.1014702421274),
         last=(56.057503314233784, -104.4591967987756),
     ),
-    #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (FALLBACK): the projection computes points the spec
-    #   of no grid can reproduce: no gridspec, the field keeps the unstructured
-    #   scatter of the file's own coordinates
-    #   all 12 of the file's coordinates are its 9.97e36 fill value: no valid
-    #   point bounds anything, so the box is the invalid one, all NaN
+    #   earthkit-geo test_cf_grid_mappings.py:197-199,348-395 (SPEC): the file's lat/lon variables hold
+    #   nothing but its 9.97e36 fill value: earthkit-geo turns that fill into NaN,
+    #   finds no usable lat/lon grid in the file and keeps the regular_xy grid the
+    #   expanded grid_mapping attribute describes, its points computed from the
+    #   file's x and y: 12 real points one metre apart on an OSGB (transverse
+    #   mercator) plane near (49.766 N, 7.556 W); the field reports that spec, its
+    #   eckit grid and the uid built from it, and the box spans the same 12 points
     dict(
         name="gdal_expanded_form_of_grid_mapping.nc",
         n_fields=2,
         shape=(3, 4),
-        grid_type="unstructured",
-        spec=None,
-        bbox=(NAN, NAN, NAN, NAN),
-        corner_lat=[9.969209968386869e36, 9.969209968386869e36, 9.969209968386869e36, 9.969209968386869e36],
-        corner_lon=[9.969209968386869e36, 9.969209968386869e36, 9.969209968386869e36, 9.969209968386869e36],
-        first=(9.969209968386869e36, 9.969209968386869e36),
-        last=(9.969209968386869e36, 9.969209968386869e36),
+        grid_type="regular_xy",
+        spec={
+            "type": "regular_xy",
+            "x": [0.0, 3.0, 1.0],
+            "y": [0.0, 2.0, 1.0],
+            "projection": {
+                "type": "proj",
+                "source": (
+                    "+proj=tmerc +lat_0=49 +lon_0=-2 +k=0.9996012717 +x_0=400000 "
+                    "+y_0=-100000 +ellps=airy +units=m +no_defs +type=crs"
+                ),
+            },
+        },
+        bbox=(49.766205711181016, -7.556450571739105, 49.766185810692114, -7.5564070520951425),
+        corner_lat=[49.766185810692114, 49.766187805433816, 49.766203716438056, 49.766205711181016],
+        corner_lon=[-7.556448518633385, -7.5564070520951425, -7.556450571739105, -7.556409105185734],
+        first=(49.766185810692114, -7.556448518633385),
+        last=(49.766205711181016, -7.556409105185734),
     ),
-    #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (FALLBACK): the projection computes points the spec
+    #   earthkit-geo test_cf_grid_mappings.py:169-207,242-281 (FALLBACK): the projection computes points the spec
     #   of no grid can reproduce: no gridspec, the field keeps the unstructured
     #   scatter of the file's own coordinates
-    #   many points past the limb hold infinite coordinates: the box spans the
-    #   91 valid points; the centre sample is a valid point
+    #   test_cf_grid_mappings.py:297-343: 30 of the 121 points fall past the limb,
+    #   where pyproj computed an infinity: earthkit-geo answers NaN, so three
+    #   corners and the first point of the field are NaN; the box spans the 91
+    #   valid points; the centre sample is a valid point
     dict(
         name="gdal_geos_microradian.nc",
         n_fields=1,
         shape=(11, 11),
+        n_nan=30,
         grid_type="unstructured",
         spec=None,
         bbox=(59.15691743203387, -169.58538620191896, -7.084404828091442, -76.9269385520112),
-        corner_lat=[INF, INF, INF, -6.5820596634798925],
-        corner_lon=[INF, INF, INF, -82.91727159168234],
-        first=(INF, INF),
+        corner_lat=[NAN, NAN, NAN, -6.5820596634798925],
+        corner_lon=[NAN, NAN, NAN, -82.91727159168234],
+        first=(NAN, NAN),
         last=(-6.5820596634798925, -82.91727159168234),
         centre=(60, 22.476970197181174, -113.82195154668392),
     ),
-    #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (FALLBACK): the projection computes points the spec
+    #   earthkit-geo test_cf_grid_mappings.py:169-207,242-281 (FALLBACK): the projection computes points the spec
     #   of no grid can reproduce: no gridspec, the field keeps the unstructured
     #   scatter of the file's own coordinates
-    #   many points past the limb hold infinite coordinates: the box spans the
-    #   69 valid points; the centre is the sub-satellite
-    #   point, as earthkit-geo checks for the angles of the same disk
+    #   test_cf_grid_mappings.py:297-343: 52 of the 121 points fall past the limb,
+    #   where pyproj computed an infinity: earthkit-geo answers NaN, so all four
+    #   corners and both ends of the field are NaN and bound nothing; the box
+    #   spans the 69 valid points; the centre is the sub-satellite point, as
+    #   earthkit-geo checks for the angles of the same disk
     dict(
         name="gdal_geos_rad.nc",
         n_fields=1,
         shape=(11, 11),
+        n_nan=52,
         grid_type="unstructured",
         spec=None,
         bbox=(47.956989296606935, -142.27649248073755, -47.956998151734666, -36.72349671763361),
-        corner_lat=[INF, INF, INF, INF],
-        corner_lon=[INF, INF, INF, INF],
-        first=(INF, INF),
-        last=(INF, INF),
+        corner_lat=[NAN, NAN, NAN, NAN],
+        corner_lon=[NAN, NAN, NAN, NAN],
+        first=(NAN, NAN),
+        last=(NAN, NAN),
         centre=(60, -4.822580190250265e-06, -89.499995209704),
     ),
     #   earthkit-geo test_cf_grid_mappings.py:208-211,579-611: the nested level-2
@@ -1343,11 +1382,17 @@ def test_netcdf_grid_xr(case):
     name = case["name"]
 
     # the points of the field: the latitudes and longitudes earthkit-geo computes
-    # for the grid, none of them missing
+    # for the grid; never an infinity or a fill value — a point it cannot place,
+    # off the disk of a geostationary projection or held as the netCDF fill, is
+    # NaN in both coordinates, and n_nan counts those points
     lat, lon = (np.asarray(a, dtype=np.float64) for a in geo.latlons())
     assert lat.shape == shape and lon.shape == shape, name
     assert lat.size == f.to_numpy(copy=False).size == lon.size, name
-    assert not np.isnan(lat).any() and not np.isnan(lon).any(), name
+    assert not np.isinf(lat).any() and not np.isinf(lon).any(), name
+    nan = np.isnan(lat)
+    assert np.array_equal(nan, np.isnan(lon)), f"{name}: the longitudes are NaN elsewhere than the latitudes"
+    n_nan = int(nan.sum())
+    assert n_nan == case.get("n_nan", 0), f"{name}: {n_nan} NaN points, expected {case.get('n_nan', 0)}"
 
     # the gridspec: earthkit-geo's when it numbers the values in the order of the
     # data, None when it does not (a wrapped longitude column, a point_order)
@@ -1371,14 +1416,14 @@ def test_netcdf_grid_xr(case):
     # the corners of the grid
     if "corner_lat" in case:
         for k, (r, c) in enumerate(CORNERS):
-            assert lat[r, c] == pytest.approx(case["corner_lat"][k], abs=1e-6), (name, k, "corner lat")
-            assert lon[r, c] == pytest.approx(case["corner_lon"][k], abs=1e-6), (name, k, "corner lon")
+            _check_coord(lat[r, c], case["corner_lat"][k], f"{name}: corner {k} lat")
+            _check_coord(lon[r, c], case["corner_lon"][k], f"{name}: corner {k} lon")
 
     flat_lat, flat_lon = lat.reshape(-1), lon.reshape(-1)
-    assert flat_lat[0] == pytest.approx(case["first"][0], abs=1e-6), f"{name}: first lat"
-    assert flat_lon[0] == pytest.approx(case["first"][1], abs=1e-6), f"{name}: first lon"
-    assert flat_lat[-1] == pytest.approx(case["last"][0], abs=1e-6), f"{name}: last lat"
-    assert flat_lon[-1] == pytest.approx(case["last"][1], abs=1e-6), f"{name}: last lon"
+    _check_coord(flat_lat[0], case["first"][0], f"{name}: first lat")
+    _check_coord(flat_lon[0], case["first"][1], f"{name}: first lon")
+    _check_coord(flat_lat[-1], case["last"][0], f"{name}: last lat")
+    _check_coord(flat_lon[-1], case["last"][1], f"{name}: last lon")
 
     # the reduced Gaussian samples: the first parallel is a full row of points
     # all at one latitude, spaced all the way round the globe from Greenwich
@@ -1391,14 +1436,14 @@ def test_netcdf_grid_xr(case):
     # a valid point in the middle of a disk whose edges are beyond the limb
     if "centre" in case:
         k, clat, clon = case["centre"]
-        assert flat_lat[k] == pytest.approx(clat, abs=1e-6), f"{name}: centre lat"
-        assert flat_lon[k] == pytest.approx(clon, abs=1e-6), f"{name}: centre lon"
+        _check_coord(flat_lat[k], clat, f"{name}: centre lat")
+        _check_coord(flat_lon[k], clon, f"{name}: centre lon")
 
     # the bounding box: the extrema of the valid points, in earthkit-data's
     # (north, west, south, east) order, its longitudes normalised modulo 360;
     # bounding_box() and area() are asked for every file, also those whose
-    # coordinates run to infinities past the geostationary limb or to a
-    # 9.97e36 fill value, and must return promptly
+    # coordinates hold NaN past the geostationary limb or in a fill-valued
+    # lat/lon grid, and must return promptly
     if case["bbox"] is not None:
         north, west, south, east = (float(v) for v in geo.area())
         assert geo.bounding_box().as_tuple() == (north, west, south, east), name
