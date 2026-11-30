@@ -226,7 +226,7 @@ def test_netcdf_latlon_laea():
     for idx in range(2):
         assert ds[idx].geography.shape() == (950, 1000)
         assert ds[idx].shape == (950, 1000)
-        assert ds[idx].geography.to_dict()["grid_type"] == "unstructured"
+        assert ds[idx].geography.to_dict()["grid_type"] == "regular_xy"
 
         lat, lon = ds[idx].geography.latlons()
 
@@ -528,7 +528,7 @@ def test_netcdf_geography_cordex():
     for idx in range(2):
         assert ds[idx].geography.shape() == (19, 15)
         assert ds[idx].shape == (19, 15)
-        assert ds[idx].geography.to_dict()["grid_type"] == "unstructured"
+        assert ds[idx].geography.to_dict()["grid_type"] == "regular_ll"
 
         lat, lon = ds[idx].geography.latlons()
 
@@ -567,7 +567,7 @@ def test_netcdf_grid_type_latlon():
     assert ds[0].geography.grid_type() == "regular_ll"
 
     ds = from_source("file", earthkit_test_data_file("cordex.nc")).to_fieldlist()
-    assert ds[0].geography.grid_type() == "unstructured"
+    assert ds[0].geography.grid_type() == "regular_ll"
 
 
 def test_netcdf_grid_type_latlon_without_spec():

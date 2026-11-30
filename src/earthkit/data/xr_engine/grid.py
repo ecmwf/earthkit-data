@@ -12,6 +12,8 @@ import math
 
 import numpy as np
 
+from earthkit.data.field.xarray.geography import XArrayGeography
+
 LOG = logging.getLogger(__name__)
 
 
@@ -34,6 +36,17 @@ def _has_distinct_latlons(field):
     return lat is not None and lon is not None
 
 
+def _has_latlons(field):
+    r"""Check whether the field's geography can answer its latitudes and longitudes.
+
+    False when it raises (e.g. an xarray grid held as x/y only) or answers None.
+    """
+    try:
+        return field.geography.latitudes() is not None and field.geography.longitudes() is not None
+    except Exception:
+        return False
+
+
 # TODO: refactor this when earthkit.geo grid support is implemented
 class Grid:
     def __init__(self, field):
@@ -43,6 +56,22 @@ class Grid:
     def make(field):
         # NOTE: underscore grid types are coming from UserMetadata
         grid_type = field.geography.grid_type()
+
+        # An xarray field which has no 1D lat/lon axes of its own (2D lat/lon
+        # coordinates, a rotated grid, a list of points) can be given the
+        # eckit grid type of its gridspec, e.g. "regular_ll" for a rotated or
+        # an unrotated 2D-coordinate grid, or None when no eckit grid
+        # describes it. Before earthkit-geo did so, such fields said
+        # "unstructured" and were laid out by the base Grid on their own
+        # shape; the guards below keep that layout. They apply to xarray
+        # geographies only: a GRIB "regular_ll", a UserMetadata "_regular_ll"
+        # or a GeoTIFF with no grid type (a NonGrid) are routed as they were.
+        xarray_no_axes = isinstance(field.geography, XArrayGeography) and not _has_distinct_latlons(field)
+
+        if xarray_no_axes and grid_type in ["regular_ll", "regular_gg"]:
+            # RegularLLGrid/RectifiedLLGrid take the axes out of the points
+            # (e.g. lat[::nx]), which is only right for a mesh of 1D axes
+            return Grid(field)
 
         if grid_type in ["regular_ll", "_regular_ll", "regular-ll", "_distinct_ll"]:
             return RegularLLGrid(field)
@@ -56,8 +85,15 @@ class Grid:
             # points no regular gridspec describes, e.g. a Gaussian latitude
             # axis held as 1D coordinates) is laid out on them; the string
             # "none", and a None without those axes, is a NonGrid as it was
-            if grid_type is None and _has_distinct_latlons(field):
-                return MeshedLLGrid(field)
+            if grid_type is None:
+                if _has_distinct_latlons(field):
+                    return MeshedLLGrid(field)
+                # an xarray grid with no type and no axes but with points (2D
+                # lat/lon coordinates no eckit grid describes) was
+                # "unstructured" before: base Grid. One without points (plain
+                # x/y) stays a NonGrid.
+                if xarray_no_axes and _has_latlons(field):
+                    return Grid(field)
             return NonGrid(field)
         elif grid_type == "_unstructured":
             return Grid(field)

@@ -120,7 +120,11 @@ def _check_coord(got, expected, what):
 #                the detected grid stands. A regular lat/lon grid of 1D axes is
 #                "regular_ll", the name of the eckit-geo grid of its spec, and
 #                None when its axes fit no spec at all; it is never the
-#                "unstructured" of a grid held as a list of points. The type is
+#                "unstructured" of a grid held as a list of points. A 2D grid
+#                of the file's own lat/lon reports the eckit-geo type of its
+#                spec ("regular_xy", "regular_ll", "ORCA"), None when it has no
+#                spec; "unstructured" is left to a 1D list of points without a
+#                spec (the selective grids). The type is
 #                earthkit-geo's own answer, so unlike the spec below it does not
 #                depend on whether that spec numbers the field's values
 #   spec         the field's gridspec, or None: None where earthkit-geo detects
@@ -157,12 +161,12 @@ def _check_coord(got, expected, what):
 GRID_XR_FILES = [
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_albers_conical_equal_area.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1400000.0, 1600000.0, 103448.27586206897],
@@ -177,12 +181,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_albers_conical_equal_area_km.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1400000.0, 1600000.0, 103448.27586206897],
@@ -197,12 +201,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_azimuthal_equidistant.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1600000.0, 1400000.0, 103448.27586206897],
@@ -217,12 +221,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_azimuthal_equidistant_ydesc.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1600000.0, 1400000.0, 103448.27586206897],
@@ -237,12 +241,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_geostationary.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2000000.0, 1999999.9999999995, 137931.0344827586],
@@ -257,12 +261,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_geostationary_rad.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-4294322.758333334, 4294322.759365781, 296160.1902654867],
@@ -277,12 +281,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_lambert_azimuthal_equal_area.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1500000.0, 1500000.0, 103448.27586206897],
@@ -297,12 +301,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_lambert_azimuthal_equal_area_wkt.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1500000.0, 1500000.0, 103448.27586206897],
@@ -317,12 +321,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_lambert_conformal_conic_1sp.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1400000.0, 1600000.0, 103448.27586206897],
@@ -337,12 +341,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_lambert_conformal_conic_2sp.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1400000.0, 1600000.0, 103448.27586206897],
@@ -357,12 +361,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_lambert_cylindrical_equal_area.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2500000.0, 2500000.0, 172413.7931034483],
@@ -377,12 +381,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_mercator_1sp.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2000000.0, 4000000.0, 206896.55172413794],
@@ -397,12 +401,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_mercator_2sp.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2000000.0, 4000000.0, 206896.55172413794],
@@ -417,12 +421,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_oblique_mercator.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-400000.0, 400000.0, 27586.206896551725],
@@ -437,12 +441,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_orthographic.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2500000.0, 2500000.0, 172413.7931034483],
@@ -457,12 +461,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_polar_stereographic_a.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-800000.0, 800000.0, 55172.41379310345],
@@ -477,12 +481,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_polar_stereographic_b.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-800000.0, 800000.0, 55172.41379310345],
@@ -497,12 +501,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_sinusoidal.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2500000.0, 2500000.0, 172413.7931034483],
@@ -517,12 +521,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_stereographic.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1200000.0, 1200000.0, 82758.62068965517],
@@ -537,12 +541,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_transverse_mercator.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [200000.0, 800000.0, 20689.655172413793],
@@ -557,12 +561,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY): the grid is a regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="cf_vertical_perspective.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-1800000.0, 1800000.0, 124137.93103448275],
@@ -578,12 +582,12 @@ GRID_XR_FILES = [
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY, 432x432, lat/lon named lat/lon): the grid is a
     #   regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="ice_lambert_azimuthal_nh.nc",
         n_fields=3,
         shape=(432, 432),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-5387500.0, 5387500.0, 25000.0],
@@ -599,12 +603,12 @@ GRID_XR_FILES = [
     #   earthkit-geo test_cf_grid_mappings.py:167-211,238-281 (XY, 432x432, lat/lon named lat/lon): the grid is a
     #   regular_xy spec whose points are
     #   the file's own 2D lat/lon, checked against them point for point; the field
-    #   reports the type of that lat/lon grid, unstructured
+    #   reports the type of that lat/lon grid, regular_xy
     dict(
         name="ice_lambert_azimuthal_sh.nc",
         n_fields=3,
         shape=(432, 432),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-5387500.0, 5387500.0, 25000.0],
@@ -782,7 +786,7 @@ GRID_XR_FILES = [
         name="cf_rotated_latitude_longitude.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="unstructured",
+        grid_type="regular_ll",
         spec={
             "grid": [2.413793103448, 2.631578947368],
             "area": [30.0, -30.0, -20.0, 40.0],
@@ -827,8 +831,8 @@ GRID_XR_FILES = [
         last=(49.766205711181016, -7.556409105185734),
     ),
     #   earthkit-geo test_cf_grid_mappings.py:169-207,242-281 (FALLBACK): the projection computes points the spec
-    #   of no grid can reproduce: no gridspec, the field keeps the unstructured
-    #   scatter of the file's own coordinates
+    #   of no grid can reproduce: no gridspec, so the 2D field has no grid type
+    #   (None) and keeps the file's own coordinates
     #   test_cf_grid_mappings.py:297-343: 30 of the 121 points fall past the limb,
     #   where pyproj computed an infinity: earthkit-geo answers NaN, so three
     #   corners and the first point of the field are NaN; the box spans the 91
@@ -838,7 +842,7 @@ GRID_XR_FILES = [
         n_fields=1,
         shape=(11, 11),
         n_nan=30,
-        grid_type="unstructured",
+        grid_type=None,
         spec=None,
         bbox=(59.15691743203387, -169.58538620191896, -7.084404828091442, -76.9269385520112),
         corner_lat=[NAN, NAN, NAN, -6.5820596634798925],
@@ -848,8 +852,8 @@ GRID_XR_FILES = [
         centre=(60, 22.476970197181174, -113.82195154668392),
     ),
     #   earthkit-geo test_cf_grid_mappings.py:169-207,242-281 (FALLBACK): the projection computes points the spec
-    #   of no grid can reproduce: no gridspec, the field keeps the unstructured
-    #   scatter of the file's own coordinates
+    #   of no grid can reproduce: no gridspec, so the 2D field has no grid type
+    #   (None) and keeps the file's own coordinates
     #   test_cf_grid_mappings.py:297-343: 52 of the 121 points fall past the limb,
     #   where pyproj computed an infinity: earthkit-geo answers NaN, so all four
     #   corners and both ends of the field are NaN and bound nothing; the box
@@ -860,7 +864,7 @@ GRID_XR_FILES = [
         n_fields=1,
         shape=(11, 11),
         n_nan=52,
-        grid_type="unstructured",
+        grid_type=None,
         spec=None,
         bbox=(47.956989296606935, -142.27649248073755, -47.956998151734666, -36.72349671763361),
         corner_lat=[NAN, NAN, NAN, NAN],
@@ -1019,12 +1023,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_xarray_grid.py:624-671: a Lambert azimuthal equal-area plane
     #   in metres, three variables on it; the spec's projection is the file's own
-    #   proj4_params, and the file's 2D lat/lon make the type unstructured
+    #   proj4_params, and the file's 2D lat/lon make the type regular_xy
     dict(
         name="efas.nc",
         n_fields=3,
         shape=(950, 1000),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [2502500.0, 7497500.0, 5000.0],
@@ -1063,12 +1067,12 @@ GRID_XR_FILES = [
     #   earthkit-geo test_xarray_grid.py:2319-2360: a regular lat/lon grid in the
     #   rotated frame of its grid mapping, south pole at (18.0, -39.25), the antipode
     #   of the grid north pole (39.25, -162.0); the file's own lat/lon make the type
-    #   unstructured
+    #   regular_ll
     dict(
         name="cordex.nc",
         n_fields=2,
         shape=(19, 15),
-        grid_type="unstructured",
+        grid_type="regular_ll",
         spec={
             "grid": [0.10999999999999995, 0.11],
             "area": [-8.58, -5.77, -10.56, -4.23],
@@ -1091,7 +1095,7 @@ GRID_XR_FILES = [
         name="sosaline_2d.nc",
         n_fields=1,
         shape=(1021, 1442),
-        grid_type="unstructured",
+        grid_type="ORCA",
         spec={"grid": "ORCA025_T"},
         bbox=(89.94786834716797, 179.99998474121094, -77.0104751586914, 180.00001525878906),
         corner_lat=[-77.0104751586914, -77.0104751586914, 49.99549865722656, 49.99549865722656],
@@ -1101,12 +1105,12 @@ GRID_XR_FILES = [
     ),
     #   earthkit-geo test_grib_keys.py:607-640: no CF grid mapping: the projection
     #   comes from the GRIB keys of the message, a lambert grid on the default GRIB2
-    #   sphere, spacing 5500 m; the file's own lat/lon make the type unstructured
+    #   sphere, spacing 5500 m; the file's own lat/lon make the type regular_xy
     dict(
         name="cerra_lambert_conformal_no_proj_info.nc",
         n_fields=1,
         shape=(1069, 1069),
-        grid_type="unstructured",
+        grid_type="regular_xy",
         spec={
             "type": "regular_xy",
             "x": [-2937000.045080067, 2936999.954919933, 5500.0],
