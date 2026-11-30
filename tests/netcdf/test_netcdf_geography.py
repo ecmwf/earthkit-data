@@ -118,7 +118,7 @@ def test_netcdf_latlon_core():
         assert f.geography.shape() == (8, 13)
         assert ds.geography.shape() == (8, 13)
         assert f.shape == (8, 13)
-        assert f.geography.to_dict()["grid_type"] == "regular-ll"
+        assert f.geography.to_dict()["grid_type"] == "regular_ll"
 
         lat, lon = f.geography.latlons()
 
@@ -564,10 +564,48 @@ def test_netcdf_grid_type_latlon():
     # earthkit-geo type of that lat/lon grid: the lat/lon grid wins over the
     # x/y grid, so these report the same as before the x/y grids were typed.
     ds = from_source("file", earthkit_examples_file("test.nc")).to_fieldlist()
-    assert ds[0].geography.grid_type() == "regular-ll"
+    assert ds[0].geography.grid_type() == "regular_ll"
 
     ds = from_source("file", earthkit_test_data_file("cordex.nc")).to_fieldlist()
     assert ds[0].geography.grid_type() == "unstructured"
+
+
+def test_netcdf_grid_type_latlon_without_spec():
+    # The type of a regular lat/lon grid held as its two 1D axes is the eckit-geo
+    # type of the grid of the spec earthkit-geo fits to them, "regular_ll", and
+    # None when its axes fit no spec at all: the grid is then no eckit-geo grid,
+    # and answers None for the spec and the grid built from it as well. It is not
+    # called "unstructured", which is a one-dimensional list of points and would
+    # hide the two dimensions of the mesh the axes still hold.
+    import xarray as xr
+
+    lat = np.array([10.0, 20.0, 40.0])
+    lon = np.array([0.0, 10.0, 20.0, 30.0])
+
+    ds_in = xr.Dataset(
+        coords=dict(
+            lat=("lat", lat),
+            lon=("lon", lon),
+        ),
+    )
+    ds_in["a"] = xr.DataArray(np.arange(12.0).reshape(3, 4), dims=("lat", "lon"))
+
+    ds = from_object(ds_in).to_fieldlist()
+    f = ds[0]
+
+    assert f.geography.shape() == (3, 4)
+    assert f.geography.grid_type() is None
+    assert f.geography.to_dict()["grid_type"] is None
+    assert f.geography.grid_spec() is None
+    assert f.geography.grid() is None
+    assert f.geography.unique_grid_id() == f"{f.geography.shape()}"
+
+    # the points are still the mesh of the two axes, and the field is still a
+    # two-dimensional grid of them, not a list of points
+    lat_g, lon_g = f.geography.latlons()
+    assert lat_g.shape == (3, 4)
+    assert np.allclose(lat_g, np.repeat(lat, len(lon)).reshape(3, 4))
+    assert np.allclose(lon_g, np.tile(lon, len(lat)).reshape(3, 4))
 
 
 @pytest.mark.long_test

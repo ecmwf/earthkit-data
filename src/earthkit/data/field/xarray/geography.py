@@ -42,10 +42,10 @@ class _Refused:
 class _SavedGeography:
     r"""The geography values an :class:`XArrayGeography` kept for pickling.
 
-    Holds the points, the x/y, the projection, the bounding box, the type and
-    the spec of the grid of the variable a geography was made of, and the id
-    that grid is identified by, under the names the view of the grid holds
-    them under (see
+    Holds the points, the x/y, the distinct 1D latitude/longitude axes, the
+    projection, the bounding box, the type and the spec of the grid of the
+    variable a geography was made of, and the id that grid is identified by,
+    under the names the view of the grid holds them under (see
     :class:`earthkit.data.readers.xarray.grid_adapter.XarrayGrid`), so that a
     geography restored from a pickle answers as it did while it still had its
     variable, without a Dataset, a file or an earthkit-geo grid behind it.
@@ -59,12 +59,14 @@ class _SavedGeography:
     state : dict
         The state an :class:`XArrayGeography` pickled itself into (see
         :meth:`XArrayGeography.__getstate__`), holding the values under those
-        names.
+        names. A state pickled before :attr:`distinct_latlons` existed holds
+        no key for them, and they restore as None.
     """
 
     def __init__(self, state: dict) -> None:
         self._latlons = state["latlons"]
         self._xys = state["xys"]
+        self._distinct_latlons = state.get("distinct_latlons")
         self._projection = state["projection"]
         self._bbox = state["bbox"]
         self._grid_type = state["grid_type"]
@@ -85,6 +87,10 @@ class _SavedGeography:
     @property
     def xys(self):
         return self._or_raise(self._xys)
+
+    @property
+    def distinct_latlons(self):
+        return self._or_raise(self._distinct_latlons)
 
     @property
     def projection(self):
@@ -170,13 +176,57 @@ class XArrayGeography(GeographyBase):
         _, lon = self._source().latlons
         return lon.reshape(self.shape())
 
+    def _distinct_latlons(self):
+        r"""Return the 1D latitude/longitude axes the grid is the mesh of.
+
+        What the earthkit-geo grid answers for its
+        :attr:`~earthkit.data.readers.xarray.grid_adapter.XarrayGrid.distinct_latlons`:
+        the two 1D coordinate arrays whose mesh is the grid's points, as a
+        meshed grid built from 1D latitude/longitude axes has (and only it
+        does), or None when the grid's points come from anything else. None
+        also when the geography has no grid to ask, when the earthkit-geo
+        behind it is too old to have the attribute, or when it was pickled
+        from such a grid or from one holding no axes.
+        """
+        grid = self._source()
+        if grid is None:
+            return None
+
+        return getattr(grid, "distinct_latlons", None)
+
     def distinct_latitudes(self, dtype=None):
-        r"""Return the distinct latitudes."""
-        pass
+        r"""Return the distinct latitudes.
+
+        The 1D latitude axis of a grid built from 1D latitude/longitude
+        coordinates (see :meth:`_distinct_latlons`); None for every other
+        grid.
+        """
+        latlons = self._distinct_latlons()
+        if latlons is None:
+            return None
+
+        lat, _ = latlons
+        if lat is None:
+            return None
+
+        return adjust_array(lat, dtype=dtype)
 
     def distinct_longitudes(self, dtype=None):
-        r"""Return the distinct longitudes."""
-        pass
+        r"""Return the distinct longitudes.
+
+        The 1D longitude axis of a grid built from 1D latitude/longitude
+        coordinates (see :meth:`_distinct_latlons`); None for every other
+        grid.
+        """
+        latlons = self._distinct_latlons()
+        if latlons is None:
+            return None
+
+        _, lon = latlons
+        if lon is None:
+            return None
+
+        return adjust_array(lon, dtype=dtype)
 
     def x(self, dtype=None):
         r"""array-like: Return the x coordinates in the original CRS."""
@@ -284,14 +334,15 @@ class XArrayGeography(GeographyBase):
     def __getstate__(self):
         r"""Return the state for pickling: the geography's own values.
 
-        The points, the x/y, the projection, the bounding box, the type and
-        the spec of the grid and the id the grid is identified by are read off
-        the variable here, once, and the restored geography answers from them
-        (see :meth:`_source`): a field comes back from a pickle self-contained,
-        needing neither the Dataset nor the file it was made of, and nothing is
-        computed again when it is loaded. What the grid refuses to answer is
-        kept as a :class:`_Refused`, and the restored geography refuses it
-        again, as the grid did.
+        The points, the x/y, the distinct 1D latitude/longitude axes, the
+        projection, the bounding box, the type and the spec of the grid and
+        the id the grid is identified by are read off the variable here, once,
+        and the restored geography answers from them (see :meth:`_source`): a
+        field comes back from a pickle self-contained, needing neither the
+        Dataset nor the file it was made of, and nothing is computed again when
+        it is loaded. What the grid refuses to answer is kept as a
+        :class:`_Refused`, and the restored geography refuses it again, as the
+        grid did.
         """
         grid = self._source()
 
@@ -305,6 +356,7 @@ class XArrayGeography(GeographyBase):
             "shape": self._shape,
             "latlons": _read("latlons"),
             "xys": _read("xys"),
+            "distinct_latlons": _read("distinct_latlons"),
             "projection": _read("projection"),
             "bbox": _read("bbox"),
             "grid_type": _read("grid_type"),

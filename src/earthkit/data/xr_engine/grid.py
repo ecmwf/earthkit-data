@@ -15,6 +15,25 @@ import numpy as np
 LOG = logging.getLogger(__name__)
 
 
+def _has_distinct_latlons(field):
+    r"""Check whether the field's geography knows 1D distinct lat/lon axes.
+
+    Only a meshed grid built from 1D latitude/longitude axes has them (see
+    :attr:`earthkit.data.field.xarray.geography.XArrayGeography.distinct_latitudes`
+    and the earthkit-geo meshed grid behind it). Answered defensively: a
+    geography which has no axes, cannot answer, or does not know the question
+    at all (an earthkit-geo too old for it) has none, and the field keeps the
+    layout it had before they existed.
+    """
+    try:
+        lat = field.geography.distinct_latitudes()
+        lon = field.geography.distinct_longitudes()
+    except Exception:
+        return False
+
+    return lat is not None and lon is not None
+
+
 # TODO: refactor this when earthkit.geo grid support is implemented
 class Grid:
     def __init__(self, field):
@@ -32,6 +51,13 @@ class Grid:
         elif grid_type in ["sh"]:
             return SpectralGrid(field)
         elif grid_type is None or grid_type == "none":
+            # only the Python None: a grid which reports no type but still
+            # knows its 1D lat/lon axes (an earthkit-geo meshed grid whose
+            # points no regular gridspec describes, e.g. a Gaussian latitude
+            # axis held as 1D coordinates) is laid out on them; the string
+            # "none", and a None without those axes, is a NonGrid as it was
+            if grid_type is None and _has_distinct_latlons(field):
+                return MeshedLLGrid(field)
             return NonGrid(field)
         elif grid_type == "_unstructured":
             return Grid(field)
@@ -70,6 +96,33 @@ class RegularLLGrid(Grid):
         lat = lat[::nx]
         lon = lon[:nx]
         return lat, lon
+
+
+class MeshedLLGrid(Grid):
+    r"""Grid of a field whose points are the mesh of the geography's 1D axes.
+
+    The grid type of such a field is None: its latitude/longitude axes are
+    1D coordinates, but the mesh they hold fits no eckit gridspec (e.g. a
+    Gaussian latitude axis), and earthkit-geo names only the grids it can
+    specify (see :attr:`earthkit.geo.grids.xarray.MeshedGrid.grid_type`). The
+    axes themselves are still the field's distinct latitudes and longitudes
+    (see
+    :attr:`earthkit.data.field.xarray.geography.XArrayGeography.distinct_latitudes`),
+    and are handed over exactly as the geography knows them: they are not
+    recomputed out of the points, and
+    :meth:`earthkit.data.xr_engine.grid.TensorGrid.build` checks their lengths
+    against the field shape before using them. The lat/lon points are the
+    base Grid's, so a flattened field still carries them on its "values"
+    dimension.
+    """
+
+    def distinct_latlons(self, field_shape):
+        lat = self.field.geography.distinct_latitudes()
+        lon = self.field.geography.distinct_longitudes()
+        if lat is None or lon is None:
+            return None, None
+
+        return np.atleast_1d(lat), np.atleast_1d(lon)
 
 
 class RectifiedLLGrid(Grid):
