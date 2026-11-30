@@ -117,7 +117,12 @@ def _check_coord(got, expected, what):
 #                type of the lat/lon grid when the file holds a usable one, even
 #                when the grid detected from the mapping is a regular_xy one; a
 #                lat/lon grid of nothing but fill is not usable and the type of
-#                the detected grid stands
+#                the detected grid stands. A regular lat/lon grid of 1D axes is
+#                "regular_ll", the name of the eckit-geo grid of its spec, and
+#                None when its axes fit no spec at all; it is never the
+#                "unstructured" of a grid held as a list of points. The type is
+#                earthkit-geo's own answer, so unlike the spec below it does not
+#                depend on whether that spec numbers the field's values
 #   spec         the field's gridspec, or None: None where earthkit-geo detects
 #                none, and where its spec would not number the field's values in
 #                the order of the data (repeated_lon_dim, point_order: see the
@@ -758,7 +763,7 @@ GRID_XR_FILES = [
         name="cf_latitude_longitude.nc",
         n_fields=1,
         shape=(20, 30),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [4.137931034483, 6.315789473684],
             "area": [60.0, 20.0, -60.0, 140.0],
@@ -911,7 +916,7 @@ GRID_XR_FILES = [
         name="test_single.nc",
         n_fields=1,
         shape=(7, 12),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [30.0, 30.0],
             "area": [90.0, 0.0, -90.0, 330.0],
@@ -928,7 +933,7 @@ GRID_XR_FILES = [
         name="latlon_02x02_ocean_nopole_jplus.nc",
         n_fields=2,
         shape=(899, 1800),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [0.2, 0.2],
             "area": [89.8, -180.0, -89.8, 179.8],
@@ -946,7 +951,7 @@ GRID_XR_FILES = [
         name="latlon_02x02_ocean_nopole_jminus.nc",
         n_fields=1,
         shape=(899, 1800),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [0.2, 0.2],
             "area": [89.8, -180.0, -89.8, 179.8],
@@ -963,7 +968,7 @@ GRID_XR_FILES = [
         name="latlon_1_per_12_ocean_nopole_jplus.nc",
         n_fields=1,
         shape=(2041, 4320),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [0.083333333333, 0.083333333333],
             "area": [90.0, -180.0, -80.0, 179.916666666667],
@@ -981,7 +986,7 @@ GRID_XR_FILES = [
         name="storm_track_id_latlon_1_per_60_jminus.nc",
         n_fields=1,
         shape=(2400, 3600),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec={
             "grid": [0.016666666667, 0.016666666667],
             "area": [69.991666666667, -24.991666666667, 30.008333333333, 34.991666666667],
@@ -998,12 +1003,13 @@ GRID_XR_FILES = [
     #   both edges of the globe (its spec: grid [1/30, 1/30], area [39.966666666667,
     #   -180.0, -40.0, 180.0]). earthkit-geo marks the repeated longitude column
     #   (repeated_lon_dim), which the eckit grid counts once; earthkit-data holds
-    #   every column of the file, so the field reports no spec
+    #   every column of the file, so the field reports no spec. The grid still is
+    #   the regular lat/lon one earthkit-geo fitted a spec to, and keeps its type
     dict(
         name="lai_subarea_latlon_1_per_30_jminus.nc",
         n_fields=3,
         shape=(2400, 10801),
-        grid_type="regular-ll",
+        grid_type="regular_ll",
         spec=None,
         bbox=(39.96666670670868, -180.0, -39.999999879973984, 179.96666630662196),
         corner_lat=[39.96666670670868, 39.96666670670868, -39.999999879973984, -39.999999879973984],

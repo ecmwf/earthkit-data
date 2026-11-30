@@ -187,7 +187,7 @@ def test_netcdf_serialise_field_without_file(tmp_path):
     assert np.allclose(f2.values, ref_values, equal_nan=True)
     assert np.allclose(f2.geography.latitudes(), ref_lat, equal_nan=True)
     assert np.allclose(f2.geography.longitudes(), ref_lon, equal_nan=True)
-    assert f2.geography.grid_type() == "regular-ll"
+    assert f2.geography.grid_type() == "regular_ll"
 
 
 def test_netcdf_serialise_fieldlist():
