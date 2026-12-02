@@ -3,7 +3,6 @@
 build-type-input = "python-build-type"
 compiler-inputs = []
 package = "multiurl"
-platform-input = "python-platform"
 python-version-input = "python-version"
 ref = "develop"
 repo = "ecmwf/multiurl"
@@ -12,7 +11,6 @@ repo = "ecmwf/multiurl"
 build-type-input = "python-build-type"
 compiler-inputs = []
 package = "earthkit-utils"
-platform-input = "python-platform"
 python-version-input = "python-version"
 ref = "develop"
 repo = "ecmwf/earthkit-utils"
@@ -21,7 +19,6 @@ repo = "ecmwf/earthkit-utils"
 build-type-input = "python-build-type"
 compiler-inputs = []
 package = "earthkit-geo"
-platform-input = "python-platform"
 python-version-input = "python-version"
 ref = "develop"
 repo = "ecmwf/earthkit-geo"
@@ -30,11 +27,11 @@ repo = "ecmwf/earthkit-geo"
 triggers = ["upstream-change", "rebuild-request"]
 
 [matrix.test.defaults]
+container = "eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest"
 extras = "all,test,ci"
 job-script = "./.ci/test.sh.j2"
-platform = "gh-ubuntu-26.04"
+platform = "ubuntu-24.04"
 python-build-type = "Release"
-python-platform = "gh-ubuntu-26.04"
 runs-on = "ubuntu-latest"
 
 [[matrix.test.include]]
