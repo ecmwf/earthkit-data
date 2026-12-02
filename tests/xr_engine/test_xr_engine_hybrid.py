@@ -22,12 +22,24 @@ from earthkit.data.field.cf import decode_parametric_vertical, parse_formula_ter
 
 PARAMETRIC_LOGGER = "earthkit.data.xr_engine.parametric"
 
+# attributes of the integer level dimension coordinate
+LEVEL_ATTRS = {
+    "standard_name": "model_level_number",
+    "long_name": "model level number",
+    "units": "1",
+    "positive": "down",
+}
+
+# attributes of the auxiliary parametric coordinate "eta"
 CF_ATTRS = {
     "standard_name": "atmosphere_hybrid_sigma_pressure_coordinate",
+    "units": "1",
     "positive": "down",
     "axis": "Z",
     "computed_standard_name": "air_pressure",
 }
+
+P0 = 101325.0
 
 # synthetic half level coefficients, 11 model levels
 A11 = np.linspace(0.0, 2000.0, 12) ** 1.1
@@ -78,13 +90,30 @@ def synthetic_fieldlist(
 
 
 def check_hybrid(ds, level, A, B, ps_dims, ref_levels=None):
-    """Check the CF hybrid coordinate on dimension ``level`` and return the final names of the terms."""
+    """Check the integer level and the CF hybrid auxiliary coordinate on dimension ``level``.
+
+    Return the final names of the terms.
+    """
     levels = np.asarray(ds[level].values)
     if ref_levels is not None:
         assert levels.tolist() == list(ref_levels)
 
-    attrs = ds[level].attrs
+    # the dimension coordinate only has the integer model level numbers
+    assert ds[level].dtype.kind == "i"
+    assert ds[level].attrs == LEVEL_ATTRS
+    assert level in ds.indexes
+
+    # the parametric coordinate is an auxiliary coordinate
+    eta_name = "eta"
+    for name in ds.coords:
+        if name != level and ds[name].attrs.get("standard_name") == CF_ATTRS["standard_name"]:
+            eta_name = name
+    eta = ds[eta_name]
+    assert eta.dims == (level,)
+    assert eta_name not in ds.indexes
+    attrs = eta.attrs
     assert CF_ATTRS.items() <= attrs.items()
+    assert attrs["long_name"]
 
     terms = parse_formula_terms(attrs["formula_terms"])
     assert set(terms) == {"ap", "b", "ps", "p0"}
@@ -101,7 +130,10 @@ def check_hybrid(ds, level, A, B, ps_dims, ref_levels=None):
 
     p0 = ds[terms["p0"]]
     assert p0.dims == ()
-    assert float(p0) == 100000.0
+    assert float(p0) == P0
+
+    # eta = ap/p0 + b
+    np.testing.assert_allclose(eta.values, ap.values / P0 + b.values)
 
     ps = ds[terms["ps"]]
     assert ps.dims == tuple(ps_dims)
@@ -109,12 +141,14 @@ def check_hybrid(ds, level, A, B, ps_dims, ref_levels=None):
     assert ps.attrs["standard_name"] == "surface_air_pressure"
     assert np.isnan(ps.values).all()
 
+    # the bounds belong to eta, the level coordinate has none
+    assert "bounds" not in ds[level].attrs
+    assert "formula_terms" not in ds[level].attrs
     bnds = ds[attrs["bounds"]]
     assert len(bnds.dims) == 2 and bnds.dims[0] == level
     bdim = bnds.dims[1]
     assert bdim != level
     assert ds.sizes[bdim] == 2
-    np.testing.assert_allclose(bnds.values, levels[:, None] + np.array([-0.5, 0.5]))
 
     bterms = parse_formula_terms(bnds.attrs["formula_terms"])
     assert set(bterms) == {"ap", "b", "ps", "p0"}
@@ -126,18 +160,26 @@ def check_hybrid(ds, level, A, B, ps_dims, ref_levels=None):
     assert b_bnds.dims == (level, bdim)
     np.testing.assert_allclose(ap_bnds.values, exp_ap_bnds)
     np.testing.assert_allclose(b_bnds.values, exp_b_bnds)
+    np.testing.assert_allclose(bnds.values, ap_bnds.values / P0 + b_bnds.values)
 
     # all the added variables are coordinates
-    added = {*terms.values(), attrs["bounds"], *bterms.values()}
+    added = {eta_name, *terms.values(), attrs["bounds"], *bterms.values()}
     for name in added:
         assert name in ds.coords, name
         assert name not in ds.data_vars, name
 
-    return {**terms, "bounds": attrs["bounds"], "ap_bnds": bterms["ap"], "b_bnds": bterms["b"], "bnds": bdim}
+    return {
+        **terms,
+        "eta": eta_name,
+        "bounds": attrs["bounds"],
+        "ap_bnds": bterms["ap"],
+        "b_bnds": bterms["b"],
+        "bnds": bdim,
+    }
 
 
 def check_no_hybrid(ds):
-    for name in ("ap", "b", "p0", "ps", "ap_bnds", "b_bnds", "bnds"):
+    for name in ("eta", "eta_bnds", "ap", "b", "p0", "ps", "ap_bnds", "b_bnds", "bnds"):
         assert name not in ds.variables, name
         assert name not in ds.dims, name
     for var in ds.variables.values():
@@ -163,13 +205,16 @@ def test_xr_engine_hybrid_level(allow_holes, lazy_load):
         "b": "b",
         "ps": "ps",
         "p0": "p0",
-        "bounds": "level_bnds",
+        "eta": "eta",
+        "bounds": "eta_bnds",
         "ap_bnds": "ap_bnds",
         "b_bnds": "b_bnds",
         "bnds": "bnds",
     }
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
-    assert ds["level"].attrs["bounds"] == "level_bnds"
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+    assert ds["eta"].attrs["bounds"] == "eta_bnds"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: ps p0: p0"
+    assert "level_bnds" not in ds.variables
     # the levels are still the model level numbers
     assert ds["level"].values.tolist() == list(
         fl.sel({"parameter.variable": "t"}).unique("vertical.level")["vertical.level"]
@@ -188,8 +233,10 @@ def test_xr_engine_hybrid_level_per_type(lazy_load):
     assert "level" not in ds.dims
     assert sorted(ds.data_vars) == ["lnsp", "t"]
     names = check_hybrid(ds, "hybrid", A, B, {"latitude": 7, "longitude": 5})
-    assert names["bounds"] == "hybrid_bnds"
-    assert ds["hybrid"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+    assert names["eta"] == "eta"
+    assert names["bounds"] == "eta_bnds"
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+    assert "hybrid_bnds" not in ds.variables
 
 
 @pytest.mark.cache
@@ -214,7 +261,7 @@ def test_xr_engine_hybrid_release_source(lazy_load):
 
 
 @pytest.mark.cache
-@pytest.mark.parametrize("name", ["b", "ps"])
+@pytest.mark.parametrize("name", ["b", "ps", "eta"])
 def test_xr_engine_hybrid_clash_variable(name):
     fl = ml_fieldlist()
     A, B = ml_coefficients(fl)
@@ -226,15 +273,20 @@ def test_xr_engine_hybrid_clash_variable(name):
 
     names = check_hybrid(ds, "level", A, B, {"latitude": 7, "longitude": 5})
     assert names[name] == f"{name}_1"
-    assert ds["level"].attrs["formula_terms"] == (
-        "ap: ap b: b_1 ps: ps p0: p0" if name == "b" else "ap: ap b: b ps: ps_1 p0: p0"
-    )
+    if name == "eta":
+        assert ds["eta_1"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+        assert ds["eta_1"].attrs["bounds"] == "eta_bnds"
+    else:
+        assert ds["eta"].attrs["formula_terms"] == (
+            "ap: ap b: b_1 ps: ps p0: p0" if name == "b" else "ap: ap b: b ps: ps_1 p0: p0"
+        )
     # the data variable keeps its name and data
     assert name not in ds.coords
+    assert ds[name].attrs.get("standard_name") != CF_ATTRS["standard_name"]
 
 
 @pytest.mark.cache
-@pytest.mark.parametrize("level_name", ["ap", "bnds"])
+@pytest.mark.parametrize("level_name", ["ap", "bnds", "eta"])
 def test_xr_engine_hybrid_clash_level_dim(level_name):
     fl = ml_fieldlist()
     A, B = ml_coefficients(fl)
@@ -248,6 +300,8 @@ def test_xr_engine_hybrid_clash_level_dim(level_name):
     assert level_name not in names.values()
     if level_name == "ap":
         assert names["ap"] == "ap_1"
+    elif level_name == "eta":
+        assert names["eta"] == "eta_1"
     else:
         assert names["bnds"] == "bnds_1"
 
@@ -352,9 +406,10 @@ def test_xr_engine_hybrid_no_coefficients():
     check_no_hybrid(ds)
     assert sorted(ds.coords) == ["level"]
 
-    from earthkit.data.field.component.level_type import get_level_type
-
-    assert ds["level"].attrs == get_level_type("hybrid").cf
+    # the level is still an integer model level number
+    assert ds["level"].dtype.kind == "i"
+    assert ds["level"].values.tolist() == list(range(1, 12))
+    assert ds["level"].attrs == LEVEL_ATTRS
 
 
 def test_xr_engine_hybrid_pressure_levels():
@@ -461,7 +516,8 @@ def test_xr_engine_hybrid_netcdf_roundtrip(tmp_path, method):
     ds2 = xr.open_dataset(path)
     try:
         assert "ap" in ds2.variables and "ps" in ds2.variables
-        assert CF_ATTRS.items() <= ds2["level"].attrs.items()
+        assert ds2["level"].attrs == LEVEL_ATTRS
+        assert CF_ATTRS.items() <= ds2["eta"].attrs.items()
 
         model = decode_parametric_vertical(ds2)
         levels = ds["level"].values
@@ -472,6 +528,6 @@ def test_xr_engine_hybrid_netcdf_roundtrip(tmp_path, method):
         np.testing.assert_allclose(model.ap_bnds, ds["ap_bnds"].values)
         np.testing.assert_allclose(model.b_bnds, ds["b_bnds"].values)
         assert model.levels.tolist() == levels.tolist()
-        assert model.p0 == 100000.0
+        assert model.p0 == P0
     finally:
         ds2.close()

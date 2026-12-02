@@ -23,14 +23,24 @@ def _get_level_type_attr(level_dim, levtype):
     return get_level_type(levtype).cf
 
 
-# Hybrid levels whose fields have the A/B coefficients get the CF parametric vertical coordinate attributes
-_HYBRID_CF_PARAMETRIC_ATTRS = {
+# Hybrid levels are always the integer model level numbers on the dimension coordinate
+_HYBRID_LEVEL_ATTRS = {
+    "standard_name": "model_level_number",
+    "long_name": "model level number",
+    "units": "1",
+    "positive": "down",
+}
+
+# Hybrid levels whose fields have the A/B coefficients also get the CF parametric vertical coordinate
+# as the "eta" auxiliary coordinate
+_HYBRID_ETA_ATTRS = {
     "standard_name": "atmosphere_hybrid_sigma_pressure_coordinate",
+    "units": "1",
     "positive": "down",
     "axis": "Z",
     "computed_standard_name": "air_pressure",
     "formula_terms": "ap: ap b: b ps: ps p0: p0",
-    "bounds": "level_bnds",
+    "bounds": "eta_bnds",
 }
 
 
@@ -38,11 +48,15 @@ def _check_level_attrs(ds, level_dim, levtype):
     attrs = ds.coords[level_dim].attrs
     ref = _get_level_type_attr(level_dim, levtype)
     if levtype == "hybrid":
-        # the file has A/B: the old level type attributes are kept and the CF parametric ones are added
-        assert ref.items() <= attrs.items()
-        assert _HYBRID_CF_PARAMETRIC_ATTRS.items() <= attrs.items()
-        for v in ("ap", "b", "ps", "p0", "ap_bnds", "b_bnds", "level_bnds"):
+        assert ref == _HYBRID_LEVEL_ATTRS
+        assert attrs == _HYBRID_LEVEL_ATTRS
+        assert ds.coords[level_dim].dtype.kind == "i"
+        # the file has A/B
+        assert _HYBRID_ETA_ATTRS.items() <= ds.coords["eta"].attrs.items()
+        assert ds.coords["eta"].dims == (level_dim,)
+        for v in ("ap", "b", "ps", "p0", "ap_bnds", "b_bnds", "eta_bnds"):
             assert v in ds.coords
+        assert "level_bnds" not in ds.variables
     else:
         assert attrs == ref
 

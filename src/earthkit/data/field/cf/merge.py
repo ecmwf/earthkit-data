@@ -47,13 +47,15 @@ def _align_levels(target, encoded, level_dim):
     return pos
 
 
-def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=None, as_coords=True):
+def merge_parametric_vertical(target, encoded, level_dim, *, coord_name="eta", preferred_names=None, as_coords=True):
     """Merge an encoded CF parametric vertical coordinate into a dataset.
 
-    The variables of ``encoded`` that belong to the coordinate (the formula term variables, the level
-    bounds variable, the bounds dimension and any other variable of ``encoded``) are added to a copy
-    of ``target``. Name clashes are resolved automatically and the ``formula_terms`` and ``bounds`` attributes
-    of the level coordinate and of its bounds variable are rewritten to the final names.
+    The variables of ``encoded`` that belong to the coordinate (the parametric coordinate ``coord_name``, the
+    formula term variables, its bounds variable, the bounds dimension and any other variable of ``encoded``) are
+    added to a copy of ``target``. Name clashes are resolved automatically and the ``formula_terms`` and
+    ``bounds`` attributes of the parametric coordinate and of its bounds variable are rewritten to the final
+    names. The attributes of the level dimension coordinate of ``encoded`` (e.g. the ``model_level_number``
+    attributes) are set on the level dimension coordinate of ``target``.
 
     Parameters
     ----------
@@ -61,9 +63,10 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
         The dataset to merge into. It is not modified. It must have the coordinate ``level_dim``
         with the same set of values as ``encoded[level_dim]`` (in any order).
     encoded: xarray.Dataset
-        Dataset holding the encoded coordinate as ``encoded[level_dim]`` (e.g. the output of
-        :meth:`AtmosphereHybridSigmaPressureCoordinate.encode`), with the CF ``formula_terms`` attribute
-        and optionally ``bounds``. These are read with :func:`get_cf_attribute`. The variables referred to by
+        Dataset holding the level coordinate ``encoded[level_dim]`` and the parametric vertical coordinate
+        ``encoded[coord_name]`` (e.g. the output of :meth:`AtmosphereHybridSigmaPressureCoordinate.encode`)
+        with dimension ``level_dim``, the CF ``formula_terms`` attribute and optionally ``bounds``. These are
+        read with :func:`get_cf_attribute`. The variables referred to by
         the ``formula_terms`` of the coordinate and of its bounds variable are taken from ``encoded``. A
         referred variable that is not in ``encoded`` (e.g. ``ps`` written by name only) is not added and its
         name is kept as it is. All the dimensions of the added variables other than ``level_dim`` and
@@ -71,6 +74,8 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
         must exist in ``target`` with the same size.
     level_dim: str
         Name of the level dimension and level coordinate, in both datasets.
+    coord_name: str
+        Name of the parametric vertical coordinate in ``encoded``.
     preferred_names: dict, optional
         Mapping from a name in ``encoded`` (variable or bounds dimension) to the name wanted in the result.
         Default: the name in ``encoded``. Keys that are not in ``encoded`` are ignored.
@@ -87,15 +92,17 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
     Raises
     ------
     ValueError
-        If ``level_dim`` is missing or not 1D in either dataset, the level values differ, ``encoded[level_dim]``
+        If ``level_dim`` is missing or not 1D in either dataset, ``coord_name`` is not a variable of
+        ``encoded`` with dimension ``level_dim``, the level values differ, ``encoded[coord_name]``
         has no valid ``formula_terms`` or refers to a bounds variable that is not in ``encoded``, or an added
         variable has a dimension that is not in ``target`` with the same size.
 
     Notes
     -----
     The names are resolved against ``target`` in this order: the bounds dimension, the term variables (the names
-    in the ``formula_terms`` of the coordinate and of the bounds variable, including ``ps`` and ``p0``), the level
-    bounds variable and the remaining variables of ``encoded``. Variable and dimension names of ``target``
+    in the ``formula_terms`` of the coordinate and of the bounds variable, including ``ps`` and ``p0``), the
+    bounds variable, the parametric coordinate and the remaining variables of ``encoded``. Variable and dimension
+    names of ``target``
     are both taken. For each name the first of ``name``, ``name_1``, ``name_2``, ... that:
 
     - is not a variable or dimension name of ``target`` (and was not allocated before) is used for a new variable
@@ -118,10 +125,17 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
                 f"got dims {ds.variables[level_dim].dims}"
             )
 
-    enc_coord = encoded.variables[level_dim]
+    if coord_name == level_dim or coord_name not in encoded.variables:
+        raise ValueError(f"Parametric vertical coordinate {coord_name!r} not found in encoded")
+    enc_coord = encoded.variables[coord_name]
+    if enc_coord.dims != (level_dim,):
+        raise ValueError(
+            f"Parametric vertical coordinate {coord_name!r} of encoded must be 1D with dimension {level_dim!r}, "
+            f"got dims {enc_coord.dims}"
+        )
     coord_ft = get_cf_attribute(enc_coord, "formula_terms")
     if coord_ft is None:
-        raise ValueError(f"Variable {level_dim!r} of encoded has no formula_terms attribute")
+        raise ValueError(f"Variable {coord_name!r} of encoded has no formula_terms attribute")
     coord_terms = parse_formula_terms(coord_ft)
 
     bounds_name = get_cf_attribute(enc_coord, "bounds")
@@ -129,7 +143,7 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
     bdim = None
     if bounds_name is not None:
         if not isinstance(bounds_name, str) or bounds_name not in encoded.variables:
-            raise ValueError(f"Bounds variable {bounds_name!r} of {level_dim!r} not found in encoded")
+            raise ValueError(f"Bounds variable {bounds_name!r} of {coord_name!r} not found in encoded")
         bvar = encoded.variables[bounds_name]
         bounds_ft = get_cf_attribute(bvar, "formula_terms")
         if bounds_ft is not None:
@@ -216,7 +230,7 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
     for term_name in [*coord_terms.values(), *bounds_terms.values()]:
         if term_name in final or term_name == level_dim or term_name not in encoded.variables:
             continue
-        if term_name == bounds_name:
+        if term_name in (bounds_name, coord_name):
             continue
         add(term_name)
 
@@ -230,22 +244,22 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
             attrs["formula_terms"] = format_formula_terms(rewrite_terms(bounds_terms))
         add(bounds_name, attrs)
 
-    # any other variable of the encoded dataset (e.g. the model level number)
-    for name in enc.variables:
-        if name != level_dim and name not in final:
-            add(name)
-
-    # 4. attributes of the level coordinate
+    # 4. the parametric coordinate, with the attributes rewritten to the final names
     coord_attrs = dict(enc_coord.attrs)
     coord_attrs["formula_terms"] = format_formula_terms(rewrite_terms(coord_terms))
     if bounds_name is not None:
         coord_attrs["bounds"] = final[bounds_name]
+    add(coord_name, coord_attrs)
 
+    # any other variable of the encoded dataset
+    for name in enc.variables:
+        if name != level_dim and name not in final:
+            add(name)
+
+    # 5. attributes of the level dimension coordinate
     result = target.copy(deep=False)
     level_var = result.variables[level_dim]
-    level_var.attrs.update(coord_attrs)
-    level_var.encoding.pop("formula_terms", None)
-    level_var.encoding.pop("bounds", None)
+    level_var.attrs.update(encoded.variables[level_dim].attrs)
 
     if added:
         result = result.assign_coords(added) if as_coords else result.assign(added)
@@ -253,19 +267,23 @@ def merge_parametric_vertical(target, encoded, level_dim, *, preferred_names=Non
     return result
 
 
-def add_parametric_vertical(target, model, level_dim, *, ps_dims=None, coord_values="level_number", bounds=True):
+def add_parametric_vertical(target, model, level_dim, *, ps_dims=None, bounds=True):
     """Encode a parametric vertical coordinate and merge it into a dataset.
 
     The coordinate is encoded with temporary names that cannot clash with ``level_dim`` or each other and merged
-    with :func:`merge_parametric_vertical`, so that the final names (``ap``, ``b``, ``p0``, ``ps``, ``ap_bnds``,
-    ``b_bnds``, ``<level_dim>_bnds``, ``bnds`` and ``model_level_number``) are chosen against ``target``. ``level_dim``
-    can have any name, including those of the terms (e.g. ``ap``, ``ps`` or ``bnds``).
+    with :func:`merge_parametric_vertical`, so that the final names (``eta``, ``eta_bnds``, ``ap``, ``b``, ``p0``,
+    ``ps``, ``ap_bnds``, ``b_bnds`` and ``bnds``) are chosen against ``target``: a name that is already used in
+    ``target`` gets a numeric suffix (e.g. ``eta_1``). ``level_dim`` can have any name, including those of the
+    terms (e.g. ``ap``, ``ps`` or ``bnds``).
+
+    The attributes of the model level number coordinate written by ``model.encode()`` (``standard_name``,
+    ``long_name``, ``units`` and ``positive``) are set on the existing coordinate ``level_dim`` of ``target``.
 
     Parameters
     ----------
     target: xarray.Dataset
         The dataset. It is not modified. It must have the coordinate ``level_dim`` with the same level values
-        as the encoded coordinate (e.g. model level numbers with ``coord_values="level_number"``).
+        as the encoded coordinate (the model level numbers).
     model: AtmosphereHybridSigmaPressureCoordinate
         The coordinate, or any other object whose ``encode()`` accepts the same arguments and names.
     level_dim: str
@@ -276,8 +294,6 @@ def add_parametric_vertical(target, model, level_dim, *, ps_dims=None, coord_val
         one is in ``target``. The dimensions must be in ``target`` with the same size. When None
         the ``ps`` variable is not added and is referred to by the name ``model.ps_name`` only (no ``ps`` term
         when it is None).
-    coord_values: str
-        See :meth:`AtmosphereHybridSigmaPressureCoordinate.encode`.
     bounds: bool
         See :meth:`AtmosphereHybridSigmaPressureCoordinate.encode`.
 
@@ -300,18 +316,9 @@ def add_parametric_vertical(target, model, level_dim, *, ps_dims=None, coord_val
     while any(isinstance(n, str) and n.startswith(prefix) for n in reserved):
         prefix = "_" + prefix
 
-    keys = ("ap", "b", "ap_bnds", "b_bnds", "p0", "level_bnds", "bnds", "level_number")
+    keys = ("ap", "b", "ap_bnds", "b_bnds", "p0", "eta", "eta_bnds", "bnds")
     tmp = {k: f"{prefix}{k}" for k in keys}
-    preferred = {
-        tmp["ap"]: "ap",
-        tmp["b"]: "b",
-        tmp["ap_bnds"]: "ap_bnds",
-        tmp["b_bnds"]: "b_bnds",
-        tmp["p0"]: "p0",
-        tmp["level_bnds"]: f"{level_dim}_bnds",
-        tmp["bnds"]: "bnds",
-        tmp["level_number"]: "model_level_number",
-    }
+    preferred = {tmp[k]: k for k in keys}
 
     if ps_dims is not None and ps_name is not None:
         tmp["ps"] = f"{prefix}ps"
@@ -319,10 +326,11 @@ def add_parametric_vertical(target, model, level_dim, *, ps_dims=None, coord_val
 
     encoded = model.encode(
         level_dim=level_dim,
-        coord_values=coord_values,
         bounds=bounds,
         names=tmp,
         ps_dims=ps_dims,
     )
 
-    return merge_parametric_vertical(target, encoded, level_dim, preferred_names=preferred, as_coords=True)
+    return merge_parametric_vertical(
+        target, encoded, level_dim, coord_name=tmp["eta"], preferred_names=preferred, as_coords=True
+    )

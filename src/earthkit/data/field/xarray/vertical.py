@@ -71,8 +71,8 @@ def from_xarray(owner, selection):
             if c.hybrid is not None:
                 hybrid_coord = c
 
-    # the hybrid coordinate decoded from its formula_terms takes precedence over any other level
-    # coordinate (e.g. an auxiliary model_level_number), whatever the order of the coordinates
+    # the model level coordinate with the hybrid coordinate decoded from the auxiliary eta
+    # takes precedence over any other level coordinate, whatever the order of the coordinates
     if hybrid_coord is not None:
         coord = hybrid_coord
 

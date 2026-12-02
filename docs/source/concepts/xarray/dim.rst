@@ -160,7 +160,8 @@ Hybrid levels and the CF vertical coordinate
 When the vertical dimension is made of hybrid (model) levels and the fields carry the hybrid
 A/B coefficients (e.g. the ``pv`` array in GRIB), the Xarray dataset also describes the vertical coordinate
 following the CF convention for the ``atmosphere_hybrid_sigma_pressure_coordinate``. This is always
-done, there is no option to switch it off. It applies to:
+done, there is no option to switch it off. The dimension coordinate keeps the integer model level numbers, while
+the CF parametric coordinate is stored in the auxiliary coordinate ``eta``. It applies to:
 
 - the ``"level"`` dimension when ``level_dim_mode="level"``
 - the ``"hybrid"`` dimension when ``level_dim_mode="level_per_type"``
@@ -172,9 +173,22 @@ It is not applied
 - when the fields have no hybrid coefficients
 - when the variables on the dimension have different A/B coefficients. In this case a warning is logged.
 
-The values of the level coordinate are still the model level numbers, so selections such as ``ds.sel(level=137)``
-keep working and the dataset stays compatible with cfgrib. Note that CF strictly defines the values of this coordinate as
-``ap/p0 + b``. The level coordinate gets the following attributes:
+The dimension coordinate (``level`` or ``hybrid``) holds the integer model level numbers, so selections such as
+``ds.sel(level=137)`` keep working and the dataset stays compatible with cfgrib. It has no ``bounds`` or
+``formula_terms`` and gets the following attributes (also when the fields have no hybrid coefficients, in which
+case there is no ``eta``):
+
+.. code-block:: python
+
+    {
+        "standard_name": "model_level_number",
+        "long_name": "model level number",
+        "units": "1",
+        "positive": "down",
+    }
+
+The CF parametric coordinate is the auxiliary coordinate ``eta`` defined on the level dimension. Its values are
+``ap/p0 + b`` (float64), as defined by CF, and it gets the following attributes:
 
 .. code-block:: python
 
@@ -186,10 +200,11 @@ keep working and the dataset stays compatible with cfgrib. Note that CF strictly
         "axis": "Z",
         "computed_standard_name": "air_pressure",
         "formula_terms": "ap: ap b: b ps: ps p0: p0",
-        "bounds": "level_bnds",
+        "bounds": "eta_bnds",
     }
 
-The terms of the formula are added to the dataset as coordinates (not as data variables):
+The name ``eta`` is used for all the level dimension modes (``"level"`` and ``"level_per_type"``). The terms of the
+formula and the bounds are added to the dataset as coordinates (not as data variables):
 
 .. list-table:: Coordinates added for hybrid levels
    :header-rows: 1
@@ -197,6 +212,9 @@ The terms of the formula are added to the dataset as coordinates (not as data va
    * - Coordinate
      - Dimensions
      - Description
+   * - ``eta``
+     - ``level``
+     - The CF parametric coordinate, ``ap/p0 + b``, with the attributes above
    * - ``ap``
      - ``level``
      - Pressure coefficient in Pa on the full levels (mean of the values on the two adjacent half levels)
@@ -205,15 +223,16 @@ The terms of the formula are added to the dataset as coordinates (not as data va
      - Dimensionless coefficient on the full levels (mean of the values on the two adjacent half levels)
    * - ``p0``
      - scalar
-     - Reference pressure, 100000 Pa
+     - Reference pressure, 101325 Pa
        (``standard_name="reference_air_pressure_for_atmosphere_vertical_coordinate"``)
    * - ``ap_bnds``, ``b_bnds``
      - ``level``, ``bnds``
      - ``ap`` and ``b`` on the half levels, i.e. the bounds of the full levels
-   * - ``level_bnds``
+   * - ``eta_bnds``
      - ``level``, ``bnds``
-     - Bounds of the level coordinate, with its own
-       ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``
+     - Bounds of ``eta``, ``ap_bnds/p0 + b_bnds``, with its own
+       ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``. There is no bounds variable for the level
+       dimension coordinate itself.
    * - ``ps``
      - horizontal dimensions only (e.g. ``latitude``, ``longitude`` or ``values``)
      - Surface pressure in Pa (``standard_name="surface_air_pressure"``). It is a placeholder filled with NaN.
@@ -229,12 +248,11 @@ Assign it to compute the pressure, ``p = ap + b * ps``, for example from the log
     p = ds["ap"] + ds["b"] * ds["ps"]
 
 The coordinates are written as variables when the dataset is saved to netCDF, so the file describes the hybrid
-coordinate following CF, with two exceptions: the level coordinate holds model level numbers instead of
-the strict CF values ``ap/p0 + b`` (see above), and ``ps`` is NaN until it is filled.
+coordinate following CF through ``eta``, with one exception: ``ps`` is NaN until it is filled.
 
 The names above are resolved against the final dataset, after any renaming of the variables and dimensions. When a name is already
 taken, the existing variable is reused if it is identical to the new one, otherwise the new variable is renamed
-``<name>_1``, ``<name>_2``, etc. (e.g. ``ps_1``) and ``formula_terms`` and ``bounds`` are updated accordingly.
+``<name>_1``, ``<name>_2``, etc. (e.g. ``ps_1`` or ``eta_1``) and ``formula_terms`` and ``bounds`` are updated accordingly.
 
 .. note::
 
