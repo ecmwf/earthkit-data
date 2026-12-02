@@ -536,7 +536,7 @@ class FakeCDSZipClient:
         (dict(), True),
     ],
 )
-def test_cds_zip_with_provenance_files(monkeypatch, tmp_path, caplog, extra_request, warns):
+def test_cds_zip_with_provenance_files(monkeypatch, tmp_path, caplog, recwarn, extra_request, warns):
     # Offline test for #781: with the format in the request, the provenance files
     # in the zip are skipped without an "Unknown file type" warning.
     monkeypatch.setattr(CDSRetriever, "client", lambda self: FakeCDSZipClient())
@@ -553,6 +553,33 @@ def test_cds_zip_with_provenance_files(monkeypatch, tmp_path, caplog, extra_requ
 
     unknown = [r for r in caplog.records if "Unknown file type" in r.getMessage()]
     assert bool(unknown) == warns
+
+    # the readers that do handle a member of the zip must not get extra arguments
+    user_warnings = [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)]
+    assert user_warnings == []
+
+
+@pytest.mark.parametrize(
+    "requests,warns",
+    [
+        ([dict(year="2080", format="netcdf"), dict(year="2081", format="netcdf")], False),
+        ([dict(year="2080", format="netcdf"), dict(year="2081")], True),
+    ],
+)
+def test_cds_zip_with_provenance_files_many_requests(monkeypatch, tmp_path, caplog, recwarn, requests, warns):
+    # The warning is only skipped when every request names a format. Otherwise
+    # an unreadable data file from a request without one would go unnoticed.
+    monkeypatch.setattr(CDSRetriever, "client", lambda self: FakeCDSZipClient())
+
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+            from_source("cds", "projections-cmip6", request=requests)
+
+    unknown = [r for r in caplog.records if "Unknown file type" in r.getMessage()]
+    assert bool(unknown) == warns
+
+    user_warnings = [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)]
+    assert user_warnings == []
 
 
 if __name__ == "__main__":

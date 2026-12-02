@@ -41,10 +41,13 @@ class FileSource(Source, Encodable, os.PathLike):
     _reader_ = None
     content_type = None
 
-    def __init__(self, path=None, filter=None, merger=None, parts=None, stream=False, **kwargs):
+    def __init__(
+        self, path=None, filter=None, merger=None, parts=None, stream=False, skip_unknown_warning=False, **kwargs
+    ):
         Source.__init__(self, **kwargs)
         self.filter = filter
         self.merger = merger
+        self.skip_unknown_warning = skip_unknown_warning
         self._path_and_parts = FileSourcePathAndParts.from_paths(path, parts)
         self.stream = stream
         if self._kwargs.get("indexing", False):
@@ -72,7 +75,15 @@ class FileSource(Source, Encodable, os.PathLike):
                 return _mutate_source(
                     MultiSource(
                         [
-                            _mutate_source(File(p, parts=part, filter=self.filter, **self._kwargs))
+                            _mutate_source(
+                                File(
+                                    p,
+                                    parts=part,
+                                    filter=self.filter,
+                                    skip_unknown_warning=self.skip_unknown_warning,
+                                    **self._kwargs,
+                                )
+                            )
                             for p, part in zip(self.path, self.parts)
                         ],
                         filter=self.filter,
