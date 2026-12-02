@@ -175,8 +175,8 @@ Predefined level types
      -
      - down
    * - ``hybrid``
-     - atmosphere_hybrid_sigma_pressure_coordinate
-     - hybrid level
+     - model_level_number
+     - model level number
      - ``ml``
      - 1
      - No
@@ -452,25 +452,34 @@ Reading CF hybrid levels
 ~~~~~~~~~~~~~~~~~~~~~~~~
 
 Fields read from CF-netCDF or xarray (e.g. with ``from_source("file", "x.nc")`` or
-``from_object(xarray_dataset)``) get a hybrid vertical when the level coordinate has
-``standard_name="atmosphere_hybrid_sigma_pressure_coordinate"`` and a ``formula_terms`` attribute.
-For writing such coordinates with the xarray engine see :ref:`xr_hybrid_level_cf`.
+``from_object(xarray_dataset)``) get a hybrid vertical when the model levels are described by two
+coordinates on the same dimension:
 
-- ``vertical.level`` is the model level number whenever it can be determined: from a
-  ``model_level_number`` coordinate, from integer coordinate values or from a complete set of levels.
-  In strict-CF files whose coordinate holds dimensionless values such as ``ap/p0 + b``, these values
-  are therefore replaced by level numbers when possible.
+- the dimension coordinate holding the integer model level numbers, with
+  ``standard_name="model_level_number"``
+- an auxiliary coordinate (called ``eta`` by earthkit-data) with
+  ``standard_name="atmosphere_hybrid_sigma_pressure_coordinate"`` and a ``formula_terms`` attribute. The
+  hybrid vertical is decoded from this coordinate and attached to the dimension coordinate.
+
+For writing such coordinates with the xarray engine see :ref:`xr_hybrid_level_cf`.
+The layout where the ``formula_terms`` are on the dimension coordinate itself (e.g. strict CF files
+whose dimension coordinate holds the dimensionless values ``ap/p0 + b``) is not recognised.
+
+- ``vertical.level`` is the model level number whenever it can be determined: from the
+  ``model_level_number`` dimension coordinate, from integer coordinate values or from a complete set of
+  levels.
+- When the ``formula_terms`` of the auxiliary coordinate have no ``p0`` term, ``p0`` is taken as 100000 Pa.
 - ``vertical.coefficients()`` returns the half-level ``(A, B)`` (as a ``ParametricVertical``) only when
   the whole model is present, i.e. all levels 1..N with bounds. Otherwise it is ``None``, e.g. for a
   subset of levels written by ``to_xarray()`` such as model levels 1, 5, ..., 137.
 - The completeness check is conservative: the lowest half level must be the surface (``b = 1``,
   ``ap = 0``). When the level numbers are not known, the top must also be at zero pressure, so a model
   with a non-zero top pressure and no level numbers gets no coefficients.
-- The orientation is taken from the ``positive`` attribute of the coordinate (``"down"`` when it is
+- The orientation is taken from the ``positive`` attribute of the auxiliary coordinate (``"down"`` when it is
   missing). For ``positive="up"`` the levels are read but no coefficients are attached, because the
   earthkit hybrid level type is positive down.
-- Hybrid coordinates without ``formula_terms`` (e.g. cfgrib output) are read as before, without
-  coefficients.
+- Model levels without an auxiliary coordinate carrying ``formula_terms`` (e.g. cfgrib output) are read as
+  before, without coefficients.
 
 
 List of vertical metadata keys

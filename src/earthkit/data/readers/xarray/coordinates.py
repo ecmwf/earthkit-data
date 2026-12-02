@@ -21,7 +21,7 @@ from __future__ import annotations
 
 import datetime
 import logging
-from typing import Any, Optional
+from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 import numpy as np
 from earthkit.geo.grids.xarray import (
@@ -36,6 +36,9 @@ from earthkit.geo.grids.xarray import (
     extract_single_value,
     is_scalar,
 )
+
+if TYPE_CHECKING:
+    import xarray as xr
 
 LOG = logging.getLogger(__name__)
 
@@ -109,19 +112,23 @@ class StepCoordinate(Coordinate):
     mars_names = ("step",)
 
 
+_HYBRID_STANDARD_NAME = "atmosphere_hybrid_sigma_pressure_coordinate"
+
+
 class HybridLevels:
     """Decoded CF ``atmosphere_hybrid_sigma_pressure_coordinate`` of a dataset.
 
-    The coordinate is decoded once per dataset and shared by all the fields (and all the
-    reduced copies of the level coordinate) that use it. For a field only the level lookup
+    The parametric coordinate is an auxiliary coordinate (``eta``) of the model level dimension.
+    It is decoded once per dataset and shared by all the fields (and all the reduced copies of
+    the level dimension coordinate) that use it. For a field only the level lookup
     (:meth:`level_number`) is needed.
 
     Parameters
     ----------
     name : str
-        Name of the level coordinate.
+        Name of the parametric coordinate.
     values : list
-        The values of the level coordinate in the order of the dataset.
+        The values of the level dimension coordinate in the order of the dataset.
     level_numbers : list of int or None
         The model level number of each coordinate value, or None when they are not known.
     coefficients : tuple or None
@@ -172,8 +179,17 @@ class HybridLevels:
         return self.level_numbers[i]
 
     @classmethod
-    def from_dataset(cls, ds: xr.Dataset, name: str) -> Optional["HybridLevels"]:
-        """Decode the level coordinate ``name`` of ``ds``.
+    def from_dataset(cls, ds: xr.Dataset, name: str, dim_coord: str) -> Optional["HybridLevels"]:
+        """Decode the parametric coordinate ``name`` of ``ds``.
+
+        Parameters
+        ----------
+        ds : xr.Dataset
+            The dataset.
+        name : str
+            Name of the auxiliary parametric coordinate (``eta``).
+        dim_coord : str
+            Name of the dimension coordinate of the model levels that ``name`` is defined on.
 
         Returns
         -------
@@ -204,14 +220,19 @@ class HybridLevels:
             except ValueError as e:
                 LOG.debug("Hybrid coordinate %s: no half level coefficients: %s", name, e)
 
-            return cls(name, ds[name].values.tolist(), level_numbers, coefficients)
+            return cls(name, ds[dim_coord].values.tolist(), level_numbers, coefficients)
         except Exception as e:
             LOG.warning("Cannot decode the hybrid level coordinate %s: %s", name, e)
             return None
 
 
-def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[str, Optional[HybridLevels]]) -> None:
-    """Attach the decoded hybrid levels to the level coordinates that carry ``formula_terms``.
+def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[Any, Optional[HybridLevels]]) -> None:
+    """Attach the decoded hybrid levels to the model level dimension coordinates.
+
+    The model levels are described by an integer dimension coordinate (``model_level_number``) and
+    an auxiliary coordinate (``eta``) with the ``atmosphere_hybrid_sigma_pressure_coordinate``
+    standard name and ``formula_terms`` on the same dimension. The auxiliary coordinate is decoded and
+    the result is attached to the dimension coordinate.
 
     Parameters
     ----------
@@ -225,19 +246,32 @@ def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[str, Opt
     """
     from earthkit.data.field.cf.parametric_vertical import get_cf_attribute
 
-    for c in coordinates:
-        if not isinstance(c, LevelCoordinate) or c.levtype != "ml" or c.hybrid is not None:
+    for aux in coordinates:
+        var = aux.variable
+        if (
+            aux.is_dim
+            or var.ndim != 1
+            or get_cf_attribute(var, "standard_name") != _HYBRID_STANDARD_NAME
+            or get_cf_attribute(var, "formula_terms") is None
+        ):
             continue
 
-        name = c.name
-        if name not in cache:
-            hybrid = None
-            if c.variable.ndim == 1 and get_cf_attribute(c.variable, "formula_terms") is not None:
-                hybrid = HybridLevels.from_dataset(ds, name)
-            cache[name] = hybrid
+        for c in coordinates:
+            if (
+                not isinstance(c, LevelCoordinate)
+                or c.levtype != "ml"
+                or not c.is_dim
+                or c.hybrid is not None
+                or c.variable.dims != var.dims
+            ):
+                continue
 
-        if cache[name] is not None:
-            c.set_hybrid(cache[name])
+            key = (aux.name, c.name)
+            if key not in cache:
+                cache[key] = HybridLevels.from_dataset(ds, aux.name, c.name)
+
+            if cache[key] is not None:
+                c.set_hybrid(cache[key])
 
 
 class LevelCoordinate(Coordinate):
@@ -250,8 +284,8 @@ class LevelCoordinate(Coordinate):
     levtype : str
         The type of level.
     hybrid : HybridLevels, optional
-        The decoded CF hybrid sigma pressure coordinate. Only available for hybrid levels
-        with ``formula_terms``.
+        The decoded CF hybrid sigma pressure coordinate. Only available for model levels
+        with an auxiliary ``eta`` coordinate.
     """
 
     mars_names = ("level", "levelist")

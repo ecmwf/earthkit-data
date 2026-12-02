@@ -290,9 +290,9 @@ class DefaultCoordinateGuesser(GeoDefaultCoordinateGuesser, CoordinateGuesser):
         Optional[LevelCoordinate]
             The LevelCoordinate if matched, else None.
         """
-        if attributes.standard_name == "atmosphere_hybrid_sigma_pressure_coordinate":
-            return LevelCoordinate(c, "ml")
-
+        # The model levels are the integer model_level_number coordinate. The parametric
+        # (atmosphere_hybrid_sigma_pressure_coordinate) coordinate is an auxiliary coordinate
+        # of this dimension, it is decoded and attached to it.
         if attributes.standard_name == "model_level_number":
             return LevelCoordinate(c, "ml")
 

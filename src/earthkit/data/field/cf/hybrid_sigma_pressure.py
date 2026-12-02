@@ -71,6 +71,12 @@ def _as_positive(value, what="positive"):
 _B_TOLERANCE = 1e-9
 _AP_TOLERANCE = 1e-6  # Pa
 
+# default reference pressure (Pa) of the objects created by from_half_levels()
+_DEFAULT_OUTPUT_P0 = 101325.0
+
+# standard surface pressure (Pa) used to order the two vertices of the bounds cells in from_xarray()
+_VERTEX_ORDER_PS = 101325.0
+
 
 def _is_hybrid_level_type(level_type):
     from earthkit.data.field.component.level_type import LevelTypes
@@ -272,7 +278,10 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         positive: str
             Direction in which the level numbers increase, "down" or "up" (case-insensitive).
         **kwargs
-            Passed to the constructor (``p0``, ``ps_name``).
+            Passed to the constructor (``p0``, ``ps_name``). Unlike the constructor, whose default ``p0`` is
+            100000 Pa (the CMIP convention also used when a decoded dataset has no ``p0`` term), the default
+            ``p0`` here is 101325 Pa, the standard atmosphere surface pressure used by the earthkit
+            output. It also applies to :meth:`from_level_parameters` and :meth:`from_verticals`.
 
         Returns
         -------
@@ -304,6 +313,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         ap_bnds = np.stack([A[levels - 1], A[levels]], axis=1)
         b_bnds = np.stack([B[levels - 1], B[levels]], axis=1)
+
+        kwargs.setdefault("p0", _DEFAULT_OUTPUT_P0)
 
         return cls(
             ap_bnds.mean(axis=1),
@@ -670,47 +681,40 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
     # xarray
     # ------------------------------------------------------------------
 
-    def encode(self, *, level_dim="level", coord_values="level_number", bounds=True, names=None, ps_dims=None):
+    def encode(self, *, level_dim="level", bounds=True, names=None, ps_dims=None):
         """Encode the coordinate into an :obj:`xarray.Dataset` following the CF conventions.
 
-        The ``ap`` form of the formula is used: the pressure is ``ap(k) + b(k) * ps`` and the
-        dimensionless coordinate value is ``ap(k) / p0 + b(k)``. By default the surface pressure variable is
-        only referred to in ``formula_terms``, it is not written into the dataset (see ``ps_dims`` to
-        write an all-NaN placeholder). When :attr:`p0` is
-        positive and finite it is written as the scalar variable ``p0`` (units "Pa") and referred to by the
-        ``p0`` term of the ``formula_terms`` of both the coordinate and its bounds, in both ``coord_values``
-        modes, so that it is restored when the dataset is decoded. Otherwise neither the variable nor the
-        term is written (and the decoded :attr:`p0` is the 100000 Pa default of the ``ap`` form).
+        The layout is:
+
+        - the dimension coordinate ``level_dim`` holds the model level numbers (int64) and has exactly the
+          attributes ``standard_name="model_level_number"``, ``long_name="model level number"``,
+          ``units="1"`` and ``positive`` (the :attr:`positive` of the object)
+        - the auxiliary coordinate ``eta`` (dimension ``level_dim``, float64) holds the dimensionless values
+          ``ap / p0 + b`` and carries the CF attributes of the parametric vertical coordinate
+          (``standard_name="atmosphere_hybrid_sigma_pressure_coordinate"``, ``long_name``, ``units``,
+          ``positive``, ``axis``, ``computed_standard_name``, ``formula_terms`` and ``bounds``)
+        - the bounds ``eta_bnds`` (dimensions ``level_dim`` and the bounds dimension) hold
+          ``ap_bnds / p0 + b_bnds`` and have their own ``formula_terms``
+
+        The ``ap`` form of the formula is used: the pressure is ``ap(k) + b(k) * ps``. By default the surface
+        pressure variable is only referred to in ``formula_terms``, it is not written into the dataset (see
+        ``ps_dims`` to write an all-NaN placeholder). The reference pressure :attr:`p0` is written as the scalar
+        variable ``p0`` (units "Pa") and referred to by the ``p0`` term of the ``formula_terms`` of both ``eta``
+        and its bounds, so that it is restored when the dataset is decoded with :meth:`from_xarray`. As ``eta``
+        is an auxiliary coordinate, its values are not required to be monotonic.
 
         Parameters
         ----------
         level_dim: str
-            Name of the level dimension and of the level coordinate variable.
-        coord_values: str
-            Values of the level coordinate. Possible values are:
-
-            - "level_number": the model level numbers (int), the bounds are ``level - 0.5`` and
-              ``level + 0.5`` in level order. The levels must be known. This is an ecosystem-compatibility
-              mode (as used by cfgrib, CDO and the earthkit xarray engine), it does not follow the CF
-              coordinate value semantics of a parametric vertical coordinate: the values are not the result
-              of the formula. It is the only mode for a model with ``positive="up"``.
-            - "dimensionless": the values ``ap / p0 + b`` and bounds ``ap_bnds / p0 + b_bnds`` (see
-              :attr:`p0`, which must be positive). When the levels are known they are added as the
-              auxiliary coordinate ``model_level_number``. The CF coordinate values must increase in the
-              ``positive`` direction, i.e. with the level number, so the values must be strictly
-              increasing with the level number (checked in level order, not in array order). This mode is
-              strictly CF compliant.
-
-            The ``positive`` attribute of the coordinate is the :attr:`positive` of the object.
+            Name of the level dimension and of the level number coordinate variable.
         bounds: bool
             If True, write the bounds when the object has any. No error is raised when
             there are no bounds.
         names: dict, optional
             Overrides the default names. The valid keys and their defaults are: "ap" (``"ap"``),
             "b" (``"b"``), "ap_bnds" (``"ap_bnds"``), "b_bnds" (``"b_bnds"``), "ps" (:attr:`ps_name`,
-            None: no ``ps`` term is written), "p0" (``"p0"``), "level_bnds" (``"<level_dim>_bnds"``),
-            "bnds" (``"bnds"``, bounds dimension) and
-            "level_number" (``"model_level_number"``, only used with "dimensionless").
+            None: no ``ps`` term is written), "p0" (``"p0"``), "eta" (``"eta"``), "eta_bnds"
+            (``"eta_bnds"``) and "bnds" (``"bnds"``, bounds dimension).
         ps_dims: dict, optional
             Mapping from dimension name to size. When specified, the surface pressure is written as a
             float64 placeholder variable named by the "ps" name with these dimensions (in the given order),
@@ -723,11 +727,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         Returns
         -------
         xarray.Dataset
-            Dataset with the level coordinate ``level_dim``, the variables ``ap`` and ``b`` and, when
-            bounds are written, ``ap_bnds``, ``b_bnds`` and the level bounds variable. When ``ps_dims``
-            is specified the ``ps`` placeholder is included. The levels are written in ascending level
-            number order (the known levels, else the provisional numbering, which is the array order for
-            an object created directly with unknown levels); the bounds are in level order.
+            Dataset with the level number coordinate ``level_dim``, the auxiliary coordinate ``eta``, the
+            variables ``ap``, ``b`` and ``p0`` and, when bounds are written, ``ap_bnds``, ``b_bnds`` and
+            ``eta_bnds`` (default names). When ``ps_dims`` is specified the ``ps`` placeholder is included.
+            The levels are written in ascending level number order (the known levels); the bounds are in
+            level order.
 
         Raises
         ------
@@ -735,18 +739,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             If ``ps_dims`` is specified but the "ps" name is None, a name in ``ps_dims`` is not a non-empty str, a
             size is not a non-negative int or a name in ``ps_dims`` is the same as a written name (the level
             dimension, any written variable, the bounds dimension when bounds are written or the "ps" name).
-            Also if ``coord_values`` is invalid, ``names`` has unknown keys, a name (including that of ``ps``
-            and ``p0``) is the same as another written name or dimension, the levels
-            are unknown with ``coord_values="level_number"``, or with ``coord_values="dimensionless"``
-            :attr:`p0` is not positive or the dimensionless values do not strictly increase with the
-            level number.
+            Also if ``names`` has unknown keys, a name (including that of ``ps`` and ``p0``) is the same as
+            another written name or dimension, the levels are unknown or :attr:`p0` is not positive.
         """
         import xarray as xr
 
         from .formula_terms import format_formula_terms
-
-        if coord_values not in ("level_number", "dimensionless"):
-            raise ValueError(f"coord_values must be 'level_number' or 'dimensionless', got {coord_values!r}")
 
         if not isinstance(level_dim, str) or not level_dim:
             raise ValueError(f"level_dim must be a non-empty str, got {level_dim!r}")
@@ -758,9 +756,9 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             "b_bnds": "b_bnds",
             "ps": self._ps_name,  # None: no ps term is written
             "p0": "p0",
-            "level_bnds": f"{level_dim}_bnds",
+            "eta": "eta",
+            "eta_bnds": "eta_bnds",
             "bnds": "bnds",
-            "level_number": "model_level_number",
         }
         if names:
             unknown = [k for k in names if k not in nm]
@@ -772,23 +770,19 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             if (v is not None or k != "ps") and (not isinstance(v, str) or not v):
                 raise ValueError(f"names[{k!r}] must be a non-empty str, got {v!r}")
 
-        if self._levels is None and coord_values == "level_number":
-            raise ValueError("Cannot use coord_values='level_number': the levels are unknown")
+        if self._levels is None:
+            raise ValueError("Cannot encode the coordinate: the level numbers are unknown")
 
         with_bounds = bool(bounds) and self._ap_bnds is not None
 
-        # a scalar p0 variable is only written when the reference pressure is a valid one
-        with_p0 = bool(np.isfinite(self._p0) and self._p0 > 0)
+        # eta = ap / p0 + b requires a valid reference pressure (raises ValueError otherwise)
+        p0 = self._p0_value(None)
 
         # variables that will be written must have distinct names. The surface pressure variable
         # is not written but it is referred to, so its name must not be one of the others either
-        used = [level_dim, nm["ap"], nm["b"]]
+        used = [level_dim, nm["ap"], nm["b"], nm["eta"], nm["p0"]]
         if with_bounds:
-            used += [nm["ap_bnds"], nm["b_bnds"], nm["level_bnds"], nm["bnds"]]
-        if coord_values == "dimensionless" and self._levels is not None:
-            used.append(nm["level_number"])
-        if with_p0:
-            used.append(nm["p0"])
+            used += [nm["ap_bnds"], nm["b_bnds"], nm["eta_bnds"], nm["bnds"]]
         if nm["ps"] is not None:
             used.append(nm["ps"])
         if len(set(used)) != len(used):
@@ -811,37 +805,22 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                     raise ValueError(f"The dimension {d!r} of ps_dims is the same as a written name, got {used}")
             ps_shape = tuple(int(s) for s in ps_dims.values())
 
-        # everything is written in level order (the known levels, else the provisional numbering, else the
-        # array order), so that the coordinate values and the bounds follow the level numbers
+        # everything is written in level order, so that the values and the bounds follow the level numbers
         order = self._level_order()
-        if order is None:
-            order = np.arange(len(self))
 
         ap = self._ap[order]
         b = self._b[order]
-        levels = None if self._levels is None else self._levels[order]
+        levels = self._levels[order].astype(np.int64)
         ap_bnds = self._ap_bnds[order] if with_bounds else None
         b_bnds = self._b_bnds[order] if with_bounds else None
 
-        if coord_values == "level_number":
-            values = levels.astype(np.int64)
-            level_bnds = levels[:, None].astype(np.float64) + np.array([-0.5, 0.5]) if with_bounds else None
-        else:
-            values = ap / self._p0_value(None) + b
-            level_bnds = ap_bnds / self._p0_value(None) + b_bnds if with_bounds else None
-            # CF: the coordinate values increase in the positive direction, i.e. with the level number
-            if len(values) > 1 and not np.all(np.diff(values) > 0):
-                raise ValueError(
-                    "The dimensionless coordinate values do not strictly increase with the level number "
-                    f"(positive={self._positive!r}). Use coord_values='level_number'"
-                )
+        eta = ap / p0 + b
 
         terms = {"ap": nm["ap"], "b": nm["b"]}
         if nm["ps"] is not None:
             terms["ps"] = nm["ps"]
-        if with_p0:
-            terms["p0"] = nm["p0"]
-        coord_attrs = {
+        terms["p0"] = nm["p0"]
+        eta_attrs = {
             "standard_name": self.STANDARD_NAME,
             "long_name": "hybrid level",
             "units": "1",
@@ -851,21 +830,26 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             "formula_terms": format_formula_terms(terms, order=("ap", "b", "ps", "p0")),
         }
 
+        level_attrs = {
+            "standard_name": "model_level_number",
+            "long_name": "model level number",
+            "units": "1",
+            "positive": self._positive,
+        }
+
         data_vars = {
             nm["ap"]: ((level_dim,), ap, {"long_name": "vertical coordinate formula term: ap(k)", "units": "Pa"}),
             nm["b"]: ((level_dim,), b, {"long_name": "vertical coordinate formula term: b(k)", "units": "1"}),
-        }
-
-        if with_p0:
-            data_vars[nm["p0"]] = (
+            nm["p0"]: (
                 (),
-                np.float64(self._p0),
+                np.float64(p0),
                 {
                     "units": "Pa",
                     "standard_name": "reference_air_pressure_for_atmosphere_vertical_coordinate",
                     "long_name": "vertical coordinate formula term: reference pressure",
                 },
-            )
+            ),
+        }
 
         if ps_shape is not None:
             data_vars[nm["ps"]] = (
@@ -880,12 +864,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         if with_bounds:
             bdims = (level_dim, nm["bnds"])
-            coord_attrs["bounds"] = nm["level_bnds"]
+            eta_attrs["bounds"] = nm["eta_bnds"]
             bterms = {"ap": nm["ap_bnds"], "b": nm["b_bnds"]}
             if nm["ps"] is not None:
                 bterms["ps"] = nm["ps"]
-            if with_p0:
-                bterms["p0"] = nm["p0"]
+            bterms["p0"] = nm["p0"]
             data_vars[nm["ap_bnds"]] = (
                 bdims,
                 ap_bnds,
@@ -896,19 +879,16 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                 b_bnds,
                 {"long_name": "vertical coordinate formula term: b(k+1/2)", "units": "1"},
             )
-            data_vars[nm["level_bnds"]] = (
+            data_vars[nm["eta_bnds"]] = (
                 bdims,
-                level_bnds,
+                ap_bnds / p0 + b_bnds,
                 {"formula_terms": format_formula_terms(bterms, order=("ap", "b", "ps", "p0"))},
             )
 
-        coords = {level_dim: ((level_dim,), values, coord_attrs)}
-        if coord_values == "dimensionless" and levels is not None:
-            coords[nm["level_number"]] = (
-                (level_dim,),
-                levels.astype(np.int64),
-                {"standard_name": "model_level_number", "long_name": "model level number", "units": "1"},
-            )
+        coords = {
+            level_dim: ((level_dim,), levels, level_attrs),
+            nm["eta"]: ((level_dim,), eta, eta_attrs),
+        }
 
         ds = xr.Dataset(data_vars=data_vars, coords=coords)
 
@@ -947,13 +927,19 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         The ``positive`` attribute of the coordinate (also looked up in the encoding) gives the
         :attr:`positive` of the object ("down" or "up", case-insensitive); when it is missing "down" is
         used and a debug message is logged. The CF coordinate values increase in the ``positive``
-        direction, so the level numbers increase with the coordinate values. The two vertices of each
-        cell of the bounds are put in level order using the values of the level bounds variable
-        (ascending), and the term bounds are reordered the same way, so the bounds may be stored in either
-        vertex order. The arrays of the object keep the order of the dataset.
+        direction. The two vertices of each cell of the bounds are put in level order, so the bounds may
+        be stored in either vertex order. The order is decided per cell from the physics, not from the
+        values of the coordinate (which need not be monotonic): the pressures of the vertices are computed
+        as ``ap_bnds + b_bnds * 101325`` (a standard surface pressure, whatever :attr:`p0` is), and the
+        vertex pressures must increase from the first to the second vertex for ``positive="down"`` and
+        decrease for ``positive="up"``, as the bounds written by :meth:`encode`. A cell whose vertices have
+        equal pressures keeps its stored order. The ``ap_bnds`` and ``b_bnds`` terms are reordered
+        together. The arrays of the object keep the order of the dataset.
 
         The level numbers are taken from the variable with ``standard_name="model_level_number"`` on
-        the same dimension as the coordinate. When there is none, they are taken from the
+        the same dimension as the coordinate (the dimension coordinate in the layout written by
+        :meth:`encode`, where ``coord_name`` is the auxiliary coordinate ``eta``). When there is none,
+        they are taken from the
         coordinate values if they are all integers >= 1 and unique, otherwise they are unknown
         (:attr:`levels` is None). Unknown levels are numbered provisionally ``1..n`` by ascending
         coordinate value (whatever the order of the dataset), which :meth:`level_numbers` returns
@@ -1002,6 +988,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         _check_terms(terms, cls.TERMS, coord_name)
         ap, b, p0 = _decode_terms(ds, terms, dim, n, False)
 
+        levels = _find_levels(ds, coord, dim)
+
         ap_bnds = b_bnds = None
         bnds_name = get_cf_attribute(coord, "bounds")
         if bnds_name:
@@ -1029,15 +1017,18 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                             )
                     ap_bnds, b_bnds, _ = _decode_terms(ds, bterms, dim, n, True)
 
-                    # put the two vertices of each cell in level order: ascending values of the level bounds
-                    # (the CF coordinate values increase with the level number)
-                    level_bnds = _read_level_bounds(ds, bnds_name, dim, n)
-                    swap = (level_bnds[:, 0] > level_bnds[:, 1])[:, None]
+                    # the level bounds variable is only validated, the vertex order is decided per cell
+                    # from the pressures at a standard surface pressure (not from the eta values, which
+                    # need not be monotonic)
+                    _read_level_bounds(ds, bnds_name, dim, n)
+                    p_bnds = ap_bnds + b_bnds * _VERTEX_ORDER_PS
+                    if positive == "down":
+                        swap = (p_bnds[:, 0] > p_bnds[:, 1])[:, None]
+                    else:
+                        swap = (p_bnds[:, 0] < p_bnds[:, 1])[:, None]
                     if swap.any():
                         ap_bnds = np.where(swap, ap_bnds[:, ::-1], ap_bnds)
                         b_bnds = np.where(swap, b_bnds[:, ::-1], b_bnds)
-
-        levels = _find_levels(ds, coord, dim)
 
         if p0 is not None:
             kwargs = {"p0": p0}

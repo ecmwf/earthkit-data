@@ -172,6 +172,6 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
         dims = dataset.variables[first.name].dims
         ps_dims = {d: dataset.sizes[d] for d in dims[len(dims) - first.num_field_dims :]}
 
-        dataset = add_parametric_vertical(dataset, model, name, ps_dims=ps_dims, coord_values="level_number")
+        dataset = add_parametric_vertical(dataset, model, name, ps_dims=ps_dims)
 
     return dataset

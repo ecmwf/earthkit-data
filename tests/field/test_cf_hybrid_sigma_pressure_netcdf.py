@@ -51,6 +51,7 @@ def _assert_same(a, b, bounds=True):
         np.testing.assert_array_equal(a.levels, b.levels)
     assert a.ps_name == b.ps_name
     assert a.p0 == b.p0
+    assert a.positive == b.positive
     ps = np.array([[101325.0, 90000.0], [80000.0, 100000.0]])
     np.testing.assert_allclose(a.pressure(ps), b.pressure(ps), rtol=1e-14)
 
@@ -60,26 +61,44 @@ def _assert_same(a, b, bounds=True):
 # ---------------------------------------------------------------------------
 
 
-def test_cf_hybrid_encode_attrs_level_number(full_model):
+def test_cf_hybrid_encode_layout(full_model):
     ds = full_model.encode()
 
-    assert set(ds.variables) == {"level", "ap", "b", "ap_bnds", "b_bnds", "level_bnds", "p0"}
-    assert ds["level"].dims == ("level",)
-    assert ds["level"].dtype.kind == "i"
-    np.testing.assert_array_equal(ds["level"].values, np.arange(1, 138))
+    assert set(ds.variables) == {"level", "eta", "ap", "b", "ap_bnds", "b_bnds", "eta_bnds", "p0"}
+    assert set(ds.coords) == {"level", "eta"}
 
-    attrs = ds["level"].attrs
-    assert attrs["standard_name"] == HYBRID
-    assert attrs["long_name"] == "hybrid level"
-    assert attrs["units"] == "1"
-    assert attrs["positive"] == "down"
-    assert attrs["axis"] == "Z"
-    assert attrs["computed_standard_name"] == "air_pressure"
-    assert attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
-    assert attrs["bounds"] == "level_bnds"
+    # integer model level numbers as dimension coordinate with exactly these attributes
+    level = ds["level"]
+    assert level.dims == ("level",)
+    assert level.dtype == np.int64
+    np.testing.assert_array_equal(level.values, np.arange(1, 138))
+    assert level.attrs == {
+        "standard_name": "model_level_number",
+        "long_name": "model level number",
+        "units": "1",
+        "positive": "down",
+    }
+    assert "level" in ds.indexes
+
+    # the parametric coordinate is an auxiliary coordinate
+    eta = ds["eta"]
+    assert eta.dims == ("level",)
+    assert eta.dtype == np.float64
+    assert "eta" not in ds.indexes
+    np.testing.assert_array_equal(eta.values, full_model.ap / full_model.p0 + full_model.b)
+    assert eta.attrs == {
+        "standard_name": HYBRID,
+        "long_name": "hybrid level",
+        "units": "1",
+        "positive": "down",
+        "axis": "Z",
+        "computed_standard_name": "air_pressure",
+        "formula_terms": "ap: ap b: b ps: sp p0: p0",
+        "bounds": "eta_bnds",
+    }
 
     assert ds["p0"].dims == ()
-    assert ds["p0"].values == 100000.0
+    assert ds["p0"].values == 101325.0
     assert ds["p0"].attrs == {
         "units": "Pa",
         "standard_name": "reference_air_pressure_for_atmosphere_vertical_coordinate",
@@ -92,39 +111,41 @@ def test_cf_hybrid_encode_attrs_level_number(full_model):
     assert ds["b"].dims == ("level",)
     assert ds["b"].attrs["units"] == "1"
 
-    for v in ("ap_bnds", "b_bnds", "level_bnds"):
+    for v in ("ap_bnds", "b_bnds", "eta_bnds"):
         assert ds[v].dims == ("level", "bnds")
         assert ds[v].shape == (137, 2)
     assert ds["ap_bnds"].attrs["units"] == "Pa"
     assert ds["b_bnds"].attrs["units"] == "1"
-    assert ds["level_bnds"].attrs == {"formula_terms": "ap: ap_bnds b: b_bnds ps: sp p0: p0"}
-    np.testing.assert_array_equal(ds["level_bnds"].values[:, 0], np.arange(1, 138) - 0.5)
-    np.testing.assert_array_equal(ds["level_bnds"].values[:, 1], np.arange(1, 138) + 0.5)
+    assert ds["eta_bnds"].attrs == {"formula_terms": "ap: ap_bnds b: b_bnds ps: sp p0: p0"}
+    np.testing.assert_array_equal(ds["eta_bnds"].values, full_model.ap_bnds / full_model.p0 + full_model.b_bnds)
+
+    # no bounds, formula terms or axis on the level coordinate, no level_bnds
+    assert "level_bnds" not in ds.variables
+    for key in ("bounds", "formula_terms", "axis", "computed_standard_name"):
+        assert key not in ds["level"].attrs
 
     # ps is never written
     assert "sp" not in ds.variables
 
 
-def test_cf_hybrid_encode_dimensionless(full_model):
-    ds = full_model.encode(coord_values="dimensionless")
+def test_cf_hybrid_encode_default_p0(l137):
+    # the object created from the half levels writes 101325 Pa
+    assert CLS.from_half_levels(*l137).encode()["p0"].values == 101325.0
 
-    assert set(ds.variables) == {"level", "ap", "b", "ap_bnds", "b_bnds", "level_bnds", "model_level_number", "p0"}
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
-    np.testing.assert_array_equal(ds["level"].values, full_model.ap / full_model.p0 + full_model.b)
-    np.testing.assert_array_equal(ds["level_bnds"].values, full_model.ap_bnds / full_model.p0 + full_model.b_bnds)
-    assert ds["level"].attrs["units"] == "1"
-    assert ds["level"].attrs["standard_name"] == HYBRID
+    # the constructor default is kept
+    m = CLS([1000.0, 2000.0], [0.1, 0.2], levels=[1, 2])
+    ds = m.encode()
+    assert ds["p0"].values == 100000.0
+    np.testing.assert_allclose(ds["eta"].values, [0.11, 0.22])
 
-    mln = ds["model_level_number"]
-    assert mln.dims == ("level",)
-    assert mln.attrs == {"standard_name": "model_level_number", "long_name": "model level number", "units": "1"}
-    np.testing.assert_array_equal(mln.values, np.arange(1, 138))
+    # and an explicit one
+    ds = CLS.from_half_levels(*l137, p0=80000.0).encode()
+    assert ds["p0"].values == 80000.0
 
 
 def test_cf_hybrid_encode_names(full_model):
     ds = full_model.encode(
         level_dim="lev",
-        coord_values="dimensionless",
         names={
             "ap": "hyai",
             "b": "hybi",
@@ -132,18 +153,19 @@ def test_cf_hybrid_encode_names(full_model):
             "b_bnds": "hybi_bnds",
             "ps": "PS",
             "p0": "P0",
-            "level_bnds": "lev_b",
+            "eta": "ETA",
+            "eta_bnds": "lev_b",
             "bnds": "nv",
-            "level_number": "mln",
         },
     )
-    assert set(ds.variables) == {"lev", "hyai", "hybi", "hyai_bnds", "hybi_bnds", "lev_b", "mln", "P0"}
-    assert ds["lev"].attrs["formula_terms"] == "ap: hyai b: hybi ps: PS p0: P0"
-    assert ds["lev"].attrs["bounds"] == "lev_b"
+    assert set(ds.variables) == {"lev", "ETA", "hyai", "hybi", "hyai_bnds", "hybi_bnds", "lev_b", "P0"}
+    assert ds["lev"].attrs["standard_name"] == "model_level_number"
+    assert ds["ETA"].attrs["formula_terms"] == "ap: hyai b: hybi ps: PS p0: P0"
+    assert ds["ETA"].attrs["bounds"] == "lev_b"
     assert ds["lev_b"].attrs["formula_terms"] == "ap: hyai_bnds b: hybi_bnds ps: PS p0: P0"
     assert ds["lev_b"].dims == ("lev", "nv")
 
-    d = CLS.from_xarray(ds, "lev")
+    d = CLS.from_xarray(ds, "ETA")
     assert d.ps_name == "PS"
     assert d.p0 == full_model.p0
     np.testing.assert_array_equal(d.ap, full_model.ap)
@@ -154,86 +176,88 @@ def test_cf_hybrid_encode_names(full_model):
 
 def test_cf_hybrid_encode_default_ps_name():
     m = CLS([1.0, 2.0], [0.5, 0.6], levels=[1, 2])
-    assert m.encode()["level"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
-    assert m.encode(names={"ps": "lnsp"})["level"].attrs["formula_terms"] == "ap: ap b: b ps: lnsp p0: p0"
+    assert m.encode()["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+    assert m.encode(names={"ps": "lnsp"})["eta"].attrs["formula_terms"] == "ap: ap b: b ps: lnsp p0: p0"
 
 
 def test_cf_hybrid_encode_invalid():
     m = CLS([1000.0, 2000.0], [0.5, 0.6], levels=[1, 2])
-    with pytest.raises(ValueError):
-        m.encode(coord_values="invalid")
+    with pytest.raises(TypeError):
+        m.encode(coord_values="dimensionless")
     with pytest.raises(ValueError):
         m.encode(names={"xx": "a"})
+    # the former names
+    with pytest.raises(ValueError):
+        m.encode(names={"level_bnds": "a"})
+    with pytest.raises(ValueError):
+        m.encode(names={"level_number": "a"})
     with pytest.raises(ValueError):
         m.encode(names={"ap": "b"})
     with pytest.raises(ValueError):
         m.encode(names={"ap": ""})
+    with pytest.raises(ValueError):
+        m.encode(level_dim="")
 
     # unknown levels
     m = CLS([1000.0, 2000.0], [0.5, 0.6])
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="unknown"):
         m.encode()
-    ds = m.encode(coord_values="dimensionless")
-    assert "model_level_number" not in ds.variables
 
-    # not monotonic
+    # eta is not required to be monotonic
     m = CLS([1000.0, 2000.0, 1000.0], [0.5, 0.6, 0.5], levels=[1, 2, 3])
-    with pytest.raises(ValueError):
-        m.encode(coord_values="dimensionless")
-    m.encode(coord_values="level_number")
+    ds = m.encode()
+    np.testing.assert_array_equal(ds["eta"].values, m.ap / m.p0 + m.b)
 
     # no valid p0
     m = CLS([1000.0, 2000.0], [0.5, 0.6], levels=[1, 2], p0=0.0)
-    with pytest.raises(ValueError):
-        m.encode(coord_values="dimensionless")
+    with pytest.raises(ValueError, match="p0"):
+        m.encode()
 
 
 def test_cf_hybrid_encode_name_collisions():
     m = CLS([1000.0, 2000.0], [0.5, 0.6], ap_bnds=[[0, 1], [1, 2]], b_bnds=[[0, 1]] * 2, levels=[1, 2])
 
     # the ps name is only referred to but must not be the name of a written variable
-    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "level_bnds", "bnds", "p0"):
+    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "eta", "eta_bnds", "bnds", "p0"):
         with pytest.raises(ValueError):
             m.encode(names={"ps": name})
 
     # the same for the p0 name
-    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "level_bnds", "bnds", "ps"):
+    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "eta", "eta_bnds", "bnds", "ps"):
         with pytest.raises(ValueError):
             m.encode(names={"p0": name})
 
+    # the same for the eta names
+    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "eta_bnds", "bnds", "ps", "p0"):
+        with pytest.raises(ValueError):
+            m.encode(names={"eta": name})
+    for name in ("ap", "b", "level", "ap_bnds", "b_bnds", "eta", "bnds", "ps", "p0"):
+        with pytest.raises(ValueError):
+            m.encode(names={"eta_bnds": name})
+
+    # the level dim is the eta name
     with pytest.raises(ValueError):
-        m.encode(coord_values="dimensionless", names={"p0": "model_level_number"})
+        m.encode(level_dim="eta")
 
-    # ps does not collide with the model level number when it is not written
+    # names that are not written do not collide
     m.encode(names={"ps": "model_level_number"})
-
-    # p0 is not written when it is not valid, so its name is free
-    m0 = CLS([1000.0, 2000.0], [0.5, 0.6], levels=[1, 2], p0=0.0)
-    ds = m0.encode(names={"p0": "ap"})
-    assert "p0" not in ds["level"].attrs["formula_terms"]
+    m_no_bnds = CLS([1000.0, 2000.0], [0.5, 0.6], levels=[1, 2])
+    m_no_bnds.encode(names={"eta_bnds": "ap", "bnds": "ap", "ap_bnds": "b"})
+    m.encode(bounds=False, names={"eta_bnds": "ap"})
 
 
 def test_cf_hybrid_encode_no_bounds_model():
     m = CLS([1000.0, 2000.0], [0.1, 0.2], levels=[1, 2])
-    for mode in ("level_number", "dimensionless"):
-        ds = m.encode(coord_values=mode)
-        assert "bounds" not in ds["level"].attrs
-        assert set(ds.variables) <= {"level", "ap", "b", "model_level_number", "p0"}
+    ds = m.encode()
+    assert "bounds" not in ds["eta"].attrs
+    assert set(ds.variables) == {"level", "eta", "ap", "b", "p0"}
 
 
 def test_cf_hybrid_encode_bounds_false(full_model):
     ds = full_model.encode(bounds=False)
-    assert set(ds.variables) == {"level", "ap", "b", "p0"}
-    assert "bounds" not in ds["level"].attrs
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
-
-
-def test_cf_hybrid_encode_no_valid_p0():
-    m = CLS([1000.0, 2000.0], [0.5, 0.6], ap_bnds=[[0, 1], [1, 2]], b_bnds=[[0, 1]] * 2, levels=[1, 2], p0=0.0)
-    ds = m.encode()
-    assert "p0" not in ds.variables
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b ps: ps"
-    assert ds["level_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: ps"
+    assert set(ds.variables) == {"level", "eta", "ap", "b", "p0"}
+    assert "bounds" not in ds["eta"].attrs
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
 
 
 def test_cf_hybrid_encode_ps_dims(full_model, tmp_path):
@@ -247,8 +271,8 @@ def test_cf_hybrid_encode_ps_dims(full_model, tmp_path):
     assert ps.dtype == np.float64
     assert np.isnan(ps.values).all()
     assert ps.attrs == {"standard_name": "surface_air_pressure", "units": "Pa", "long_name": "surface air pressure"}
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
-    assert ds["level_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
 
     # the other variables are not changed
     for name in ref.variables:
@@ -288,7 +312,7 @@ def test_cf_hybrid_encode_ps_dims_invalid():
         m_no_ps.encode(ps_dims={"lat": 2})
 
     # the dims must not be the names of other written variables or the ps name itself
-    for name in ("level", "ap", "b", "ap_bnds", "b_bnds", "level_bnds", "bnds", "p0", "ps"):
+    for name in ("level", "ap", "b", "ap_bnds", "b_bnds", "eta", "eta_bnds", "bnds", "p0", "ps"):
         with pytest.raises(ValueError):
             m.encode(ps_dims={name: 2})
     with pytest.raises(ValueError):
@@ -313,99 +337,99 @@ def test_cf_hybrid_encode_ps_dims_invalid():
 # ---------------------------------------------------------------------------
 
 
-@pytest.mark.parametrize("coord_values", ["level_number", "dimensionless"])
 @pytest.mark.parametrize("bounds", [True, False])
 @pytest.mark.parametrize("to_file", [False, True])
-def test_cf_hybrid_roundtrip_full(full_model, l137, coord_values, bounds, to_file, tmp_path):
+def test_cf_hybrid_roundtrip_full(full_model, l137, bounds, to_file, tmp_path):
     A, B = l137
-    ds = full_model.encode(coord_values=coord_values, bounds=bounds)
+    ds = full_model.encode(bounds=bounds)
 
     if to_file:
         path = tmp_path / "hybrid.nc"
         ds.to_netcdf(path)
         ds = xr.open_dataset(path)
+        assert ds["level"].dtype.kind == "i"
 
-    d = CLS.from_xarray(ds, "level")
-    _assert_same(full_model, d, bounds=bounds)
-    assert d.p0 == 100000.0
+    for d in (CLS.from_xarray(ds, "eta"), decode_parametric_vertical(ds), decode_parametric_vertical(ds, "eta")):
+        _assert_same(full_model, d, bounds=bounds)
+        assert d.p0 == 101325.0
+        assert d.positive == "down"
+        np.testing.assert_array_equal(d.levels, np.arange(1, 138))
 
-    if bounds:
-        params = d.to_level_parameters()
-        A2, B2 = params.coefficients()
-        np.testing.assert_array_equal(A2, A)
-        np.testing.assert_array_equal(B2, B)
-        assert d.can_rebuild_half_levels()
-    else:
-        with pytest.raises(ValueError):
-            d.to_level_parameters()
-        assert not d.can_rebuild_half_levels()
-        np.testing.assert_array_equal(d.ap, full_model.ap)
-        np.testing.assert_array_equal(d.b, full_model.b)
-        np.testing.assert_array_equal(d.pressure(100000.0), full_model.pressure(100000.0))
+        if bounds:
+            params = d.to_level_parameters()
+            A2, B2 = params.coefficients()
+            np.testing.assert_array_equal(A2, A)
+            np.testing.assert_array_equal(B2, B)
+            assert d.can_rebuild_half_levels()
+        else:
+            with pytest.raises(ValueError):
+                d.to_level_parameters()
+            assert not d.can_rebuild_half_levels()
+            np.testing.assert_array_equal(d.pressure(100000.0), full_model.pressure(100000.0))
 
     if to_file:
         ds.close()
 
 
-@pytest.mark.parametrize("coord_values", ["level_number", "dimensionless"])
+@pytest.mark.parametrize("p0", [101325.0, 100000.0, 80000.0])
 @pytest.mark.parametrize("to_file", [False, True])
-def test_cf_hybrid_roundtrip_p0(l137, coord_values, to_file, tmp_path):
-    # a non-default p0 is written and restored
-    m = CLS.from_half_levels(*l137, p0=80000.0)
-    ds = m.encode(coord_values=coord_values)
-    assert ds["p0"].values == 80000.0
+def test_cf_hybrid_roundtrip_p0(l137, p0, to_file, tmp_path):
+    # a p0 other than the default is written and restored
+    m = CLS.from_half_levels(*l137, p0=p0)
+    ds = m.encode()
+    assert ds["p0"].values == p0
+    np.testing.assert_array_equal(ds["eta"].values, m.ap / p0 + m.b)
 
     if to_file:
         ds.to_netcdf(tmp_path / "p0.nc")
         ds = xr.open_dataset(tmp_path / "p0.nc")
 
-    d = CLS.from_xarray(ds, "level")
-    assert d.p0 == 80000.0
+    d = CLS.from_xarray(ds, "eta")
+    assert d.p0 == p0
     _assert_same(m, d)
     np.testing.assert_array_equal(d.dimensionless_values(), m.dimensionless_values())
     np.testing.assert_array_equal(d.dimensionless_bounds(), m.dimensionless_bounds())
-    if coord_values == "dimensionless":
-        np.testing.assert_array_equal(d.dimensionless_values(), ds["level"].values)
-        np.testing.assert_array_equal(d.dimensionless_bounds(), ds["level_bnds"].values)
+    np.testing.assert_array_equal(d.dimensionless_values(), ds["eta"].values)
+    np.testing.assert_array_equal(d.dimensionless_bounds(), ds["eta_bnds"].values)
 
     if to_file:
         ds.close()
 
 
-@pytest.mark.parametrize("coord_values", ["level_number", "dimensionless"])
-def test_cf_hybrid_roundtrip_p0_small(coord_values):
+def test_cf_hybrid_roundtrip_p0_small():
     m = CLS([1000.0, 2000.0], [0.1, 0.2], levels=[1, 2], p0=80000.0)
-    d = CLS.from_xarray(m.encode(coord_values=coord_values), "level")
+    ds = m.encode()
+    np.testing.assert_allclose(ds["eta"].values, [0.1125, 0.225])
+    d = CLS.from_xarray(ds, "eta")
     assert d.p0 == 80000.0
     np.testing.assert_array_equal(d.dimensionless_values(), m.dimensionless_values())
-    np.testing.assert_allclose(d.dimensionless_values(), [0.1125, 0.225])
 
 
-def test_cf_hybrid_roundtrip_no_valid_p0():
-    # no p0 is written, so the default of the ap form is restored
-    m = CLS([1000.0, 2000.0], [0.1, 0.2], levels=[1, 2], p0=0.0)
-    d = CLS.from_xarray(m.encode(), "level")
+def test_cf_hybrid_decode_without_p0_term_default():
+    # a dataset without p0 term is decoded with the default of the ap form
+    m = CLS([1000.0, 2000.0], [0.1, 0.2], levels=[1, 2], p0=80000.0)
+    ds = m.encode().drop_vars("p0")
+    ds["eta"].attrs["formula_terms"] = "ap: ap b: b ps: ps"
+    d = CLS.from_xarray(ds, "eta")
     np.testing.assert_array_equal(d.ap, m.ap)
     assert d.p0 == 100000.0
+    np.testing.assert_array_equal(d.levels, [1, 2])
 
 
-@pytest.mark.parametrize("coord_values", ["level_number", "dimensionless"])
-def test_cf_hybrid_roundtrip_level_subset(l137, coord_values, tmp_path):
+def test_cf_hybrid_roundtrip_level_subset(l137, tmp_path):
     A, B = l137
     m = CLS.from_half_levels(A, B, levels=[137, 1, 50])
 
-    ds = m.encode(coord_values=coord_values)
-    if coord_values == "level_number":
-        np.testing.assert_array_equal(ds["level"].values, [1, 50, 137])
-    else:
-        np.testing.assert_array_equal(ds["model_level_number"].values, [1, 50, 137])
+    ds = m.encode()
+    np.testing.assert_array_equal(ds["level"].values, [1, 50, 137])
     np.testing.assert_array_equal(ds["ap"].values, m.ap[[1, 2, 0]])
     np.testing.assert_array_equal(ds["b"].values, m.b[[1, 2, 0]])
     np.testing.assert_array_equal(ds["ap_bnds"].values, m.ap_bnds[[1, 2, 0]])
+    np.testing.assert_array_equal(ds["eta"].values, (m.ap / m.p0 + m.b)[[1, 2, 0]])
 
     ds.to_netcdf(tmp_path / "subset.nc")
     with xr.open_dataset(tmp_path / "subset.nc") as ds2:
-        d = CLS.from_xarray(ds2, "level")
+        d = CLS.from_xarray(ds2, "eta")
 
     np.testing.assert_array_equal(d.levels, [1, 50, 137])
     np.testing.assert_array_equal(d.ap, m.ap[[1, 2, 0]])
@@ -419,35 +443,54 @@ def test_cf_hybrid_roundtrip_level_subset(l137, coord_values, tmp_path):
 
 
 def test_cf_hybrid_roundtrip_unknown_levels():
-    m = CLS([1000.0, 2000.0, 500.0], [0.5, 0.6, 0.7], ap_bnds=[[0, 1], [1, 2], [2, 3]], b_bnds=[[0, 1]] * 3)
-    ds = m.encode(coord_values="dimensionless")
-    d = CLS.from_xarray(ds, "level")
+    # the level numbers are lost: they are not known after decoding
+    m = CLS(
+        [1000.0, 2000.0, 500.0],
+        [0.5, 0.6, 0.7],
+        ap_bnds=[[0, 1], [1, 2], [2, 3]],
+        b_bnds=[[0, 1]] * 3,
+        levels=[1, 2, 3],
+    )
+    ds = m.encode()
+    ds["level"].attrs.clear()
+    d = CLS.from_xarray(ds, "eta")
     assert d.levels is None
     np.testing.assert_array_equal(d.ap, m.ap)
     np.testing.assert_array_equal(d.b, m.b)
     np.testing.assert_array_equal(d.ap_bnds, m.ap_bnds)
 
 
+def test_cf_hybrid_decode_levels_from_dim_coord(full_model):
+    # the levels come from the variable with the model_level_number standard name, i.e. the dim coord
+    ds = full_model.encode()
+    ds = ds.assign_coords(level=("level", np.arange(101, 238), ds["level"].attrs))
+    np.testing.assert_array_equal(CLS.from_xarray(ds, "eta").levels, np.arange(101, 238))
+
+
 def test_cf_hybrid_decode_parametric_vertical(full_model, tmp_path):
-    for coord_values in ("level_number", "dimensionless"):
-        ds = full_model.encode(coord_values=coord_values)
-        d = decode_parametric_vertical(ds)
-        assert isinstance(d, CLS)
-        _assert_same(full_model, d)
+    ds = full_model.encode()
+    d = decode_parametric_vertical(ds)
+    assert isinstance(d, CLS)
+    _assert_same(full_model, d)
 
-        ds.to_netcdf(tmp_path / f"{coord_values}.nc")
-        with xr.open_dataset(tmp_path / f"{coord_values}.nc") as ds2:
-            _assert_same(full_model, decode_parametric_vertical(ds2))
-            _assert_same(full_model, decode_parametric_vertical(ds2, "level"))
+    ds.to_netcdf(tmp_path / "hybrid.nc")
+    with xr.open_dataset(tmp_path / "hybrid.nc") as ds2:
+        _assert_same(full_model, decode_parametric_vertical(ds2))
+        _assert_same(full_model, decode_parametric_vertical(ds2, "eta"))
+
+    # neither the level dim coord nor the bounds are a parametric coordinate
+    with pytest.raises(ValueError):
+        decode_parametric_vertical(ds, "level")
+    with pytest.raises(ValueError):
+        CLS.from_xarray(ds, "level")
 
 
-@pytest.mark.parametrize("coord_values", ["level_number", "dimensionless"])
-@pytest.mark.parametrize("p0", [100000.0, 80000.0])
-def test_cf_hybrid_decode_coords_all(l137, coord_values, p0, tmp_path):
+@pytest.mark.parametrize("p0", [101325.0, 100000.0, 80000.0])
+def test_cf_hybrid_decode_coords_all(l137, p0, tmp_path):
     # decode_coords="all" moves formula_terms and bounds from attrs to encoding
     A, B = l137
     m = CLS.from_half_levels(A, B, ps_name="sp", p0=p0)
-    encoded = m.encode(coord_values=coord_values)
+    encoded = m.encode()
     # xarray only moves the attributes when all the variables of the formula terms are in the dataset
     encoded["sp"] = (("lat",), np.array([100000.0, 95000.0]), {"units": "Pa"})
     path = tmp_path / "coords_all.nc"
@@ -459,13 +502,13 @@ def test_cf_hybrid_decode_coords_all(l137, coord_values, p0, tmp_path):
             datasets["decode_cf"] = xr.decode_cf(raw.load(), decode_coords="all")
 
         for name, ds in datasets.items():
-            assert "formula_terms" not in ds["level"].attrs, name
-            assert "formula_terms" in ds["level"].encoding, name
+            assert "formula_terms" not in ds["eta"].attrs, name
+            assert "formula_terms" in ds["eta"].encoding, name
 
             for d in (
-                CLS.from_xarray(ds, "level"),
+                CLS.from_xarray(ds, "eta"),
                 decode_parametric_vertical(ds),
-                decode_parametric_vertical(ds, "level"),
+                decode_parametric_vertical(ds, "eta"),
             ):
                 _assert_same(m, d)
                 assert d.p0 == p0
@@ -657,7 +700,11 @@ def test_cf_hybrid_decode_cesm_bounds():
 def test_cf_hybrid_decode_omitted_terms():
     ds = _cmip6_dataset()
 
-    # no b, also in the bounds
+    # no b, also in the bounds (the pressures of the vertices increase with the level number, which
+    # decides the vertex order)
+    ap_bnds = np.array([[0.0, 1000.0], [1000.0, 3000.0], [3000.0, 6000.0]])
+    ds["ap_bnds"] = (("lev", "bnds"), ap_bnds, ds["ap_bnds"].attrs)
+    ds["ap"] = ("lev", ap_bnds.mean(axis=1), ds["ap"].attrs)
     ds["lev"].attrs["formula_terms"] = "ap: ap ps: ps"
     ds["lev_bnds"].attrs["formula_terms"] = "ap: ap_bnds ps: ps"
     d = CLS.from_xarray(ds, "lev")
@@ -683,9 +730,10 @@ def test_cf_hybrid_decode_omitted_terms():
     assert d.ps_name is None
 
     # and it is not written when encoding a model without ps_name
-    ds = d.encode(coord_values="dimensionless")
-    assert ds["level"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
-    assert ds["level_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
+    d = CLS(d.ap, d.b, ap_bnds=d.ap_bnds, b_bnds=d.b_bnds, levels=[1, 2, 3], ps_name=d.ps_name)
+    ds = d.encode()
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
 
 
 def test_cf_hybrid_decode_a_without_p0():
@@ -793,11 +841,14 @@ def test_cf_hybrid_decode_units_accepted():
     d = CLS.from_xarray(ds, "lev")
     np.testing.assert_array_equal(d.ap, ds["ap"].values)
 
-    ds["ap"].attrs["units"] = "hPa"
-    ds["ap_bnds"].attrs["units"] = "hPa"
+    # the values converted to hPa give the same object
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+    ds = _cmip6_dataset()
+    ds["ap"] = ("lev", ds["ap"].values / 100.0, {"units": "hPa"})
+    ds["ap_bnds"] = (("lev", "bnds"), ds["ap_bnds"].values / 100.0, {"units": "hPa"})
     d = CLS.from_xarray(ds, "lev")
-    np.testing.assert_allclose(d.ap, ds["ap"].values * 100.0)
-    np.testing.assert_allclose(d.ap_bnds, ds["ap_bnds"].values * 100.0)
+    np.testing.assert_allclose(d.ap, ref.ap)
+    np.testing.assert_allclose(d.ap_bnds, ref.ap_bnds)
 
 
 def test_cf_hybrid_decode_levels():
@@ -844,12 +895,13 @@ def test_cf_hybrid_roundtrip_positive(l137, positive, to_file, tmp_path):
     m = CLS.from_half_levels(A, B, positive=positive)
     ds = m.encode()
     assert ds["level"].attrs["positive"] == positive
+    assert ds["eta"].attrs["positive"] == positive
 
     if to_file:
         ds.to_netcdf(tmp_path / "positive.nc")
         ds = xr.open_dataset(tmp_path / "positive.nc")
 
-    d = CLS.from_xarray(ds, "level")
+    d = CLS.from_xarray(ds, "eta")
     assert d.positive == positive
     _assert_same(m, d)
     assert decode_parametric_vertical(ds).positive == positive
@@ -897,29 +949,30 @@ def test_cf_hybrid_encode_positive_up():
     m = CLS.from_half_levels(A_UP, B_UP, positive="up")
     ds = m.encode()
     assert ds["level"].attrs["positive"] == "up"
+    assert ds["eta"].attrs["positive"] == "up"
 
-    # the coordinate values increase with the level number, the bounds are in level order
+    # the level numbers increase upwards, the eta values are not monotonic increasing with them, the bounds
+    # are in level order
     np.testing.assert_array_equal(ds["level"].values, [1, 2])
-    np.testing.assert_array_equal(ds["level_bnds"].values, [[0.5, 1.5], [1.5, 2.5]])
+    np.testing.assert_array_equal(ds["eta"].values, [0.75, 0.25])
+    np.testing.assert_array_equal(ds["eta_bnds"].values, [[1.0, 0.5], [0.5, 0.0]])
     np.testing.assert_array_equal(ds["ap_bnds"].values, [[0.0, 0.0], [0.0, 0.0]])
     np.testing.assert_array_equal(ds["b_bnds"].values, [[1.0, 0.5], [0.5, 0.0]])
     np.testing.assert_array_equal(ds["b"].values, [0.75, 0.25])
 
-    d = CLS.from_xarray(ds, "level")
+    d = CLS.from_xarray(ds, "eta")
     assert d.positive == "up"
     _assert_same(m, d)
     np.testing.assert_array_equal(d.levels, [1, 2])
     np.testing.assert_array_equal(d.b_bnds, [[1.0, 0.5], [0.5, 0.0]])
-
-    # the values decrease with the level number
-    with pytest.raises(ValueError, match="increase"):
-        m.encode(coord_values="dimensionless")
 
     # the levels are written in ascending order whatever the array order
     m = CLS.from_half_levels(A_UP, B_UP, levels=[2, 1], positive="up")
     ds = m.encode()
     np.testing.assert_array_equal(ds["level"].values, [1, 2])
     np.testing.assert_array_equal(ds["b_bnds"].values, [[1.0, 0.5], [0.5, 0.0]])
+    # the decoded arrays are in level order
+    _assert_same(CLS.from_half_levels(A_UP, B_UP, positive="up"), CLS.from_xarray(ds, "eta"))
 
 
 def test_cf_hybrid_positive_up_unknown_levels_level_numbers():
@@ -935,38 +988,37 @@ def test_cf_hybrid_positive_up_unknown_levels_level_numbers():
     with pytest.raises(ValueError, match="positive"):
         m.to_level_parameters()
 
-    # decoded from a dataset with unknown levels (non-integer coordinate values increasing upwards)
-    ds = CLS.from_half_levels(A_UP, B_UP, positive="up").encode(coord_values="level_number")
-    ds["level"] = ("level", np.array([-0.75, -0.25]), ds["level"].attrs)
-    d = CLS.from_xarray(ds, "level")
+    # the levels are unknown, the model cannot be encoded
+    with pytest.raises(ValueError, match="unknown"):
+        m.encode()
+
+    # decoded from a dataset with unknown levels: the coordinate values increase upwards as CF requires
+    ds = CLS.from_half_levels(A_UP, B_UP, positive="up").encode()
+    ds["level"].attrs.clear()
+    ds["eta"] = ("level", np.array([-0.75, -0.25]), ds["eta"].attrs)
+    ds["eta_bnds"] = (("level", "bnds"), -ds["eta_bnds"].values, ds["eta_bnds"].attrs)
+    d = CLS.from_xarray(ds, "eta")
     assert d.levels is None
     assert d.positive == "up"
     np.testing.assert_array_equal(d.level_numbers(), [1, 2])
     np.testing.assert_array_equal(d.b_bnds, [[1.0, 0.5], [0.5, 0.0]])
 
 
-def test_cf_hybrid_encode_surface_first_dimensionless():
-    # positive down, the arrays are stored surface-first: the increasing check is made in level order
+def test_cf_hybrid_encode_surface_first():
+    # positive down, the arrays are stored surface-first: everything is written in level order
     m = CLS.from_half_levels(A3, B3, levels=[3, 2, 1])
-    ds = m.encode(coord_values="dimensionless")
+    ds = m.encode()
     assert ds["level"].attrs["positive"] == "down"
-    values = ds["level"].values
-    assert np.all(np.diff(values) > 0)
-    np.testing.assert_array_equal(ds["model_level_number"].values, [1, 2, 3])
+    np.testing.assert_array_equal(ds["level"].values, [1, 2, 3])
+    assert np.all(np.diff(ds["eta"].values) > 0)
     np.testing.assert_array_equal(ds["ap"].values, m.ap[::-1])
     np.testing.assert_array_equal(ds["ap_bnds"].values, m.ap_bnds[::-1])
 
-    d = CLS.from_xarray(ds, "level")
+    d = CLS.from_xarray(ds, "eta")
     np.testing.assert_array_equal(d.levels, [1, 2, 3])
     A, B = d.to_level_parameters().coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
-
-    # the values must increase with the level number, not decrease
-    with pytest.raises(ValueError, match="increase"):
-        CLS([1000.0, 500.0], [0.5, 0.25], levels=[1, 2]).encode(coord_values="dimensionless")
-    with pytest.raises(ValueError, match="increase"):
-        CLS([1000.0, 500.0], [0.5, 0.25]).encode(coord_values="dimensionless")
 
 
 # ---------------------------------------------------------------------------
@@ -1067,12 +1119,17 @@ def test_cf_hybrid_decode_cmip6_l137_surface_first(l137, flip, to_file, tmp_path
     assert v.level() == 137
     np.testing.assert_array_equal(v.coefficients()[0], A)
 
-    # it can be encoded again in CF "dimensionless" mode: values increase with the level number
-    ds2 = d.encode(coord_values="dimensionless")
-    assert np.all(np.diff(ds2["level"].values) > 0)
-    d2 = CLS.from_xarray(ds2, "level")
-    assert d2.levels is None
-    np.testing.assert_array_equal(d2.level_numbers(), np.arange(1, 138))
+    # the level numbers are unknown, so it cannot be encoded
+    with pytest.raises(ValueError, match="unknown"):
+        d.encode()
+
+    # it can be encoded with the level numbers: eta values increase with the level number
+    d1 = CLS(d.ap, d.b, ap_bnds=d.ap_bnds, b_bnds=d.b_bnds, levels=ln, ps_name=d.ps_name)
+    ds2 = d1.encode()
+    np.testing.assert_array_equal(ds2["level"].values, np.arange(1, 138))
+    assert np.all(np.diff(ds2["eta"].values) > 0)
+    d2 = CLS.from_xarray(ds2, "eta")
+    np.testing.assert_array_equal(d2.levels, np.arange(1, 138))
     np.testing.assert_array_equal(d2.to_level_parameters().coefficients()[0], A)
 
     if to_file:
@@ -1135,3 +1192,113 @@ def test_cf_hybrid_decode_incomplete_not_rebuilt_and_no_level_numbers():
     assert d.level_numbers() is None
     with pytest.raises(ValueError, match="surface"):
         d.to_level_parameters()
+
+
+# ---------------------------------------------------------------------------
+# vertex order of the bounds
+# ---------------------------------------------------------------------------
+
+# The two vertices of each bounds cell are put in level order from the pressures of the vertices
+# (increasing for positive down, decreasing for positive up), not from the eta values, which need
+# not be monotonic in the level number.
+
+
+def _vertex_models(l137):
+    A, B = l137
+    return {
+        # eta (p0=1000) is not monotonic: 0 .. 2, 2 .. 1.5, 1.5 .. 1
+        "nonmonotonic_down": CLS.from_half_levels(A3, B3, p0=1000.0),
+        "nonmonotonic_up": CLS.from_half_levels(A3[::-1], B3[::-1], p0=1000.0, positive="up"),
+        "single_up": CLS.from_half_levels(A_UP, B_UP, levels=[2], positive="up"),
+        "single_up_first": CLS.from_half_levels(A_UP, B_UP, levels=[1], positive="up"),
+        "single_up_l137": CLS.from_half_levels(A[::-1], B[::-1], levels=[50], positive="up"),
+        "single_down": CLS.from_half_levels(A3, B3, levels=[2], p0=1000.0),
+        "single_down_l137": CLS.from_half_levels(A, B, levels=[50]),
+        "subset_up_l137": CLS.from_half_levels(A[::-1], B[::-1], levels=[10, 11, 100], positive="up"),
+    }
+
+
+_VERTEX_CASES = [
+    "nonmonotonic_down",
+    "nonmonotonic_up",
+    "single_up",
+    "single_up_first",
+    "single_up_l137",
+    "single_down",
+    "single_down_l137",
+    "subset_up_l137",
+]
+
+
+def _roundtrip(ds, to_file, tmp_path):
+    if to_file:
+        ds.to_netcdf(tmp_path / "vertex.nc")
+        ds = xr.open_dataset(tmp_path / "vertex.nc")
+    try:
+        return CLS.from_xarray(ds, "eta"), decode_parametric_vertical(ds)
+    finally:
+        if to_file:
+            ds.close()
+
+
+@pytest.mark.parametrize("to_file", [False, True])
+@pytest.mark.parametrize("case", _VERTEX_CASES)
+def test_cf_hybrid_vertex_order_roundtrip(l137, case, to_file, tmp_path):
+    m = _vertex_models(l137)[case]
+    ds = m.encode()
+    for d in _roundtrip(ds, to_file, tmp_path):
+        _assert_same(m, d)
+
+
+@pytest.mark.parametrize("to_file", [False, True])
+@pytest.mark.parametrize("case", _VERTEX_CASES)
+def test_cf_hybrid_vertex_order_reversed(l137, case, to_file, tmp_path):
+    # the vertices of each cell are stored in the opposite order: the decoder restores the level order
+    m = _vertex_models(l137)[case]
+    ds = m.encode()
+    for name in ("ap_bnds", "b_bnds", "eta_bnds"):
+        ds[name] = ds[name].copy(data=ds[name].values[:, ::-1])
+    assert not np.array_equal(ds["eta_bnds"].values, m.encode()["eta_bnds"].values)
+
+    for d in _roundtrip(ds, to_file, tmp_path):
+        _assert_same(m, d)
+
+
+def test_cf_hybrid_vertex_order_nonmonotonic_values(l137):
+    m = _vertex_models(l137)["nonmonotonic_down"]
+    ds = m.encode()
+    np.testing.assert_array_equal(ds["eta"].values, [1.0, 1.75, 1.25])
+    np.testing.assert_array_equal(ds["eta_bnds"].values, [[0.0, 2.0], [2.0, 1.5], [1.5, 1.0]])
+    np.testing.assert_array_equal(ds["b_bnds"].values, [[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
+
+    d = CLS.from_xarray(ds, "eta")
+    np.testing.assert_array_equal(d.b_bnds, [[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
+    np.testing.assert_array_equal(d.ap_bnds, [[0.0, 2000.0], [2000.0, 1000.0], [1000.0, 0.0]])
+    assert d.can_rebuild_half_levels()
+    A, B = d.to_level_parameters().coefficients()
+    np.testing.assert_array_equal(A, A3)
+    np.testing.assert_array_equal(B, B3)
+
+
+def test_cf_hybrid_vertex_order_single_level_values():
+    # positive up: the level lies between the lower (first) and the upper (second) half level
+    m = CLS.from_half_levels(A_UP, B_UP, levels=[2], positive="up")
+    d = CLS.from_xarray(m.encode(), "eta")
+    np.testing.assert_array_equal(d.b_bnds, [[0.5, 0.0]])
+    assert d.positive == "up"
+
+    # positive down: (upper, lower)
+    m = CLS.from_half_levels(A3, B3, levels=[3], p0=1000.0)
+    d = CLS.from_xarray(m.encode(), "eta")
+    np.testing.assert_array_equal(d.b_bnds, [[0.5, 1.0]])
+    np.testing.assert_array_equal(d.ap_bnds, [[1000.0, 0.0]])
+
+
+def test_cf_hybrid_vertex_order_tie_keeps_stored_order():
+    # equal vertex pressures at 101325 Pa (25331.25 Pa for both): the stored order is kept
+    for ap_bnds, b_bnds in (([[25331.25, 0.0]], [[0.0, 0.25]]), ([[0.0, 25331.25]], [[0.25, 0.0]])):
+        for positive in ("down", "up"):
+            m = CLS([12665.625], [0.125], ap_bnds=ap_bnds, b_bnds=b_bnds, levels=[1], positive=positive)
+            d = CLS.from_xarray(m.encode(), "eta")
+            np.testing.assert_array_equal(d.ap_bnds, ap_bnds)
+            np.testing.assert_array_equal(d.b_bnds, b_bnds)

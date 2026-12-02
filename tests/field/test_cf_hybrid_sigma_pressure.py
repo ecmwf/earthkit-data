@@ -164,7 +164,9 @@ def test_cf_hybrid_from_half_levels():
     np.testing.assert_allclose(c.b, [0.0, 0.25, 0.75])
     np.testing.assert_array_equal(c.ap_bnds, [[0.0, 2000.0], [2000.0, 1000.0], [1000.0, 0.0]])
     np.testing.assert_array_equal(c.b_bnds, [[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
-    assert c.p0 == 100000.0
+    # the earthkit output default, unlike the constructor default
+    assert c.p0 == 101325.0
+    assert CLS([1000.0], [0.5]).p0 == 100000.0
 
 
 def test_cf_hybrid_from_half_levels_kwargs():
@@ -675,10 +677,14 @@ def test_cf_hybrid_to_vertical_level_numbers():
 
 def test_cf_hybrid_dimensionless():
     c = CLS.from_half_levels(A3, B3)
-    np.testing.assert_allclose(c.dimensionless_values(), c.ap / 1.0e5 + c.b)
+    np.testing.assert_allclose(c.dimensionless_values(), c.ap / 101325.0 + c.b)
     np.testing.assert_allclose(c.dimensionless_values(p0=1000.0), c.ap / 1000.0 + c.b)
-    np.testing.assert_allclose(c.dimensionless_bounds(), c.ap_bnds / 1.0e5 + c.b_bnds)
+    np.testing.assert_allclose(c.dimensionless_bounds(), c.ap_bnds / 101325.0 + c.b_bnds)
     assert c.dimensionless_bounds(p0=2.0e5).shape == (3, 2)
+
+    # the constructor default
+    c = CLS(c.ap, c.b)
+    np.testing.assert_allclose(c.dimensionless_values(), c.ap / 1.0e5 + c.b)
 
     c = CLS.from_half_levels(A3, B3, p0=1000.0)
     np.testing.assert_allclose(c.dimensionless_values(), c.ap / 1000.0 + c.b)

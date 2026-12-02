@@ -24,7 +24,6 @@ from earthkit.data.field.cf import add_parametric_vertical
 from earthkit.data.field.component.vertical import ParametricVertical, Vertical
 from earthkit.data.utils.testing import earthkit_examples_file, earthkit_test_data_file
 
-HYBRID = "atmosphere_hybrid_sigma_pressure_coordinate"
 N = 137
 LAT = [30.0, 20.0, 10.0]
 LON = [0.0, 10.0, 20.0, 30.0]
@@ -61,52 +60,9 @@ def _l137_dataset(l137, variables=("t",)):
     return add_parametric_vertical(ds, model, "level", ps_dims={"latitude": 3, "longitude": 4})
 
 
-def _cmip6_dataset(l137, with_level_number=False, mln_first=False):
-    """Strict-CF dataset of the full L137 model, stored surface-first, with ``t`` and a CMIP-style ``ps``."""
-    A, B = l137
-    m = CLS.from_half_levels(A, B)
-    p0 = 100000.0
-
-    ap, b = m.ap[::-1], m.b[::-1]
-    ap_bnds, b_bnds = m.ap_bnds[::-1], m.b_bnds[::-1]  # (upper, lower)
-    lev = ap / p0 + b
-    lev_bnds = ap_bnds / p0 + b_bnds
-
-    lev_attrs = {
-        "standard_name": HYBRID,
-        "units": "1",
-        "axis": "Z",
-        "positive": "down",
-        "bounds": "lev_bnds",
-        "formula_terms": "ap: ap b: b ps: ps",
-    }
-    coords = {}
-    mln = ("lev", np.arange(N, 0, -1), {"standard_name": "model_level_number"})
-    if with_level_number and mln_first:
-        coords["mln"] = mln
-    coords["lev"] = ("lev", lev, lev_attrs)
-    if with_level_number and not mln_first:
-        coords["mln"] = mln
-    coords["time"] = TIMES
-    coords["lat"] = ("lat", LAT, {"standard_name": "latitude", "units": "degrees_north"})
-    coords["lon"] = ("lon", LON, {"standard_name": "longitude", "units": "degrees_east"})
-
-    return xr.Dataset(
-        data_vars={
-            "t": (("time", "lev", "lat", "lon"), _data(2, N, 3, 4), {"units": "K"}),
-            "ps": (
-                ("time", "lat", "lon"),
-                _data(2, 3, 4) + 1e5,
-                {"units": "Pa", "standard_name": "surface_air_pressure"},
-            ),
-            "ap": ("lev", ap, {"units": "Pa"}),
-            "b": ("lev", b),
-            "ap_bnds": (("lev", "bnds"), ap_bnds, {"units": "Pa"}),
-            "b_bnds": (("lev", "bnds"), b_bnds),
-            "lev_bnds": (("lev", "bnds"), lev_bnds, {"formula_terms": "ap: ap_bnds b: b_bnds ps: ps"}),
-        },
-        coords=coords,
-    )
+def _surface_first_dataset(l137):
+    """New layout dataset of the full L137 model with the levels stored surface-first (level N first)."""
+    return _l137_dataset(l137).isel(level=slice(None, None, -1))
 
 
 def _levels(fl, var=None):
@@ -180,10 +136,10 @@ def test_netcdf_hybrid_xr_engine_level_subset(mode, tmp_path, caplog):
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
-@pytest.mark.parametrize("with_level_number", [False, True])
-def test_netcdf_hybrid_cmip6(l137, mode, with_level_number, tmp_path):
-    ds = _cmip6_dataset(l137, with_level_number=with_level_number)
-    assert np.all(np.diff(ds["lev"].values) < 0)  # surface first
+def test_netcdf_hybrid_surface_first(l137, mode, tmp_path):
+    ds = _surface_first_dataset(l137)
+    assert np.all(np.diff(ds["level"].values) < 0)  # surface first
+    assert np.all(np.diff(ds["eta"].values) < 0)
 
     fl = _read(ds, mode, tmp_path)
     t = fl.sel({"parameter.variable": "t"})
@@ -200,18 +156,12 @@ def test_netcdf_hybrid_cmip6(l137, mode, with_level_number, tmp_path):
         assert len(f) == 1
         np.testing.assert_allclose(f[0].to_numpy(), ds["t"].values[0, N - level])
 
-    # the CMIP-style ps data variable is a field
-    ps = fl.sel({"parameter.variable": "ps"})
-    assert len(ps) == 2
-    assert ps[0].vertical.level_type() == "unknown"
-    assert type(ps[0].vertical) is Vertical
-
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
-def test_netcdf_hybrid_cmip6_level_numbers_subset(l137, mode, tmp_path):
-    # a subset of the model with model_level_number: the levels come from it, no coefficients
+def test_netcdf_hybrid_level_numbers_subset(l137, mode, tmp_path):
+    # a subset of the model: the levels come from the model level numbers, no coefficients
     model = CLS.from_half_levels(*l137, levels=list(range(10, 21)))
-    ds = model.encode(coord_values="dimensionless", ps_dims=None)
+    ds = model.encode(ps_dims=None)
     ds = ds.assign_coords(latitude=LAT, longitude=LON)
     ds["t"] = (("level", "latitude", "longitude"), _data(11, 3, 4))
 
@@ -226,9 +176,8 @@ def test_netcdf_hybrid_cmip6_level_numbers_subset(l137, mode, tmp_path):
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
 def test_netcdf_hybrid_malformed_formula_terms(l137, mode, tmp_path, caplog):
-    ds = _cmip6_dataset(l137)
-    ds["lev"].attrs["formula_terms"] = "ap: missing b: b ps: ps"
-    lev = ds["lev"].values
+    ds = _l137_dataset(l137)
+    ds["eta"].attrs["formula_terms"] = "ap: missing b: b ps: ps"
 
     with caplog.at_level(logging.WARNING):
         fl = _read(ds, mode, tmp_path)
@@ -238,9 +187,9 @@ def test_netcdf_hybrid_malformed_formula_terms(l137, mode, tmp_path, caplog):
     assert len(warnings) == 1
     assert "missing" in warnings[0].message
 
-    # today's vertical: the coordinate value, no coefficients
+    # the model level numbers, no coefficients
     assert len(fields) == 2 * N
-    assert sorted(set(f.vertical.level() for f in fields)) == pytest.approx(sorted(lev))
+    assert sorted(set(f.vertical.level() for f in fields)) == list(range(1, N + 1))
     for f in fields:
         assert type(f.vertical) is Vertical
         assert f.vertical.level_type() == "hybrid"
@@ -248,10 +197,13 @@ def test_netcdf_hybrid_malformed_formula_terms(l137, mode, tmp_path, caplog):
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
-def test_netcdf_hybrid_without_formula_terms(l137, mode, tmp_path, caplog):
-    ds = _cmip6_dataset(l137)
-    del ds["lev"].attrs["formula_terms"]
-    lev = ds["lev"].values
+@pytest.mark.parametrize("what", ["formula_terms", "eta"])
+def test_netcdf_hybrid_without_eta(l137, mode, what, tmp_path, caplog):
+    ds = _l137_dataset(l137)
+    if what == "formula_terms":
+        del ds["eta"].attrs["formula_terms"]
+    else:
+        ds = ds.drop_vars("eta")
 
     with caplog.at_level(logging.DEBUG):
         fl = _read(ds, mode, tmp_path)
@@ -259,7 +211,7 @@ def test_netcdf_hybrid_without_formula_terms(l137, mode, tmp_path, caplog):
 
     assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
     assert len(fields) == 2 * N
-    assert sorted(set(f.vertical.level() for f in fields)) == pytest.approx(sorted(lev))
+    assert sorted(set(f.vertical.level() for f in fields)) == list(range(1, N + 1))
     for f in fields:
         assert type(f.vertical) is Vertical
         assert f.vertical.level_type() == "hybrid"
@@ -286,8 +238,8 @@ def test_netcdf_hybrid_decode_coords_all(l137, tmp_path):
     ds2 = xr.open_dataset(path, decode_coords="all")
     try:
         # the formula_terms attribute is in the encoding
-        assert "formula_terms" not in ds2["level"].attrs
-        assert "formula_terms" in ds2["level"].encoding
+        assert "formula_terms" not in ds2["eta"].attrs
+        assert "formula_terms" in ds2["eta"].encoding
 
         fl = from_object(ds2).to_fieldlist()
         assert len(fl) == 2 * N
@@ -317,7 +269,7 @@ def test_netcdf_hybrid_decode_once(l137, mode, tmp_path, monkeypatch):
     fields = list(fl)
     assert len(fields) == 4 * N
 
-    assert calls == ["level"]
+    assert calls == ["eta"]
 
     A, B = fields[0].vertical.coefficients()
     for f in fields:
@@ -331,7 +283,7 @@ def test_netcdf_hybrid_decode_once(l137, mode, tmp_path, monkeypatch):
     for f in r:
         assert f.vertical.coefficients()[0] is A
 
-    assert calls == ["level"]
+    assert calls == ["eta"]
 
 
 def test_netcdf_hybrid_decode_once_variable_sel(l137, monkeypatch):
@@ -339,7 +291,7 @@ def test_netcdf_hybrid_decode_once_variable_sel(l137, monkeypatch):
     calls = _count_decode(monkeypatch)
 
     fl = from_object(_l137_dataset(l137)).to_fieldlist()
-    assert calls == ["level"]
+    assert calls == ["eta"]
 
     var = fl.variables[0]
     f0 = var[0]
@@ -371,27 +323,22 @@ def test_netcdf_hybrid_decode_once_variable_sel(l137, monkeypatch):
     assert f.vertical.level() == 5
     assert f.vertical.coefficients()[0] is A
 
-    assert calls == ["level"]
+    assert calls == ["eta"]
 
 
-@pytest.mark.parametrize("mln_first", [False, True])
-def test_netcdf_hybrid_precedence_model_level_number(l137, mln_first):
+def test_netcdf_hybrid_level_coordinates(l137):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
-    ds = _cmip6_dataset(l137, with_level_number=True, mln_first=mln_first)
-    # both coordinates are level coordinates
-    names = list(ds["t"].coords)
-    assert names.index("mln") < names.index("lev") if mln_first else names.index("mln") > names.index("lev")
-
-    fl = from_object(ds).to_fieldlist()
+    fl = from_object(_l137_dataset(l137)).to_fieldlist()
     t = [v for v in fl.variables if v.name == "t"][0]
-    level_coords = [c.name for c in t.coordinates if isinstance(c, LevelCoordinate)]
-    assert sorted(level_coords) == ["lev", "mln"]
-    assert level_coords == (["mln", "lev"] if mln_first else ["lev", "mln"])
 
-    # the hybrid coordinate is used whatever the order, the levels come from model_level_number
-    sel = fl.sel({"parameter.variable": "t"})
-    assert list(dict.fromkeys(_levels(sel))) == list(range(N, 0, -1))
+    # the integer dimension coordinate is the level coordinate, the decoded eta is attached to it
+    level_coords = [c for c in t.coordinates if isinstance(c, LevelCoordinate)]
+    assert [c.name for c in level_coords] == ["level"]
+    assert level_coords[0].levtype == "ml"
+    assert level_coords[0].hybrid is not None
+    assert level_coords[0].hybrid.name == "eta"
+
     _check_parametric(fl, l137, range(1, N + 1))
 
 
@@ -399,10 +346,10 @@ def _positive_dataset(l137, positive):
     """Dataset of the full L137 model stored as a positive "up" model (level 1 at the surface)."""
     A, B = l137
     model = CLS.from_half_levels(A[::-1], B[::-1], positive="up")
-    ds = model.encode(coord_values="level_number", ps_dims=None)
+    ds = model.encode(ps_dims=None)
     ds = ds.assign_coords(latitude=LAT, longitude=LON)
     ds["t"] = (("level", "latitude", "longitude"), _data(N, 3, 4))
-    ds["level"].attrs["positive"] = positive
+    ds["eta"].attrs["positive"] = positive
     return ds
 
 
@@ -490,7 +437,7 @@ def test_netcdf_hybrid_read_only_coefficients_usable(l137, mode, tmp_path):
 @pytest.mark.parametrize("mode", ["nc", "xr"])
 def test_netcdf_hybrid_positive_up(l137, mode, tmp_path, caplog):
     ds = _positive_dataset(l137, "up")
-    assert ds["level"].attrs["positive"] == "up"
+    assert ds["eta"].attrs["positive"] == "up"
 
     with caplog.at_level(logging.DEBUG):
         fl = _read(ds, mode, tmp_path)
