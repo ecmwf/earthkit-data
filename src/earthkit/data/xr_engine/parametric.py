@@ -15,10 +15,12 @@ The work is split into two steps because the datasets are built in several stage
    variable may release its source fields). It reads the level type and the hybrid coefficients from
    the first field of each variable that has a level dimension.
 2. :func:`add_hybrid_coordinates` is called on the final dataset (after the dimensions were renamed) and
-   adds the coordinate to every level dimension that qualifies.
+   adds the coordinate to every level dimension that qualifies. It also finds the surface pressure for
+   the ``ps`` term of the formula (see :func:`add_hybrid_coordinates`).
 """
 
 import logging
+import warnings
 from typing import NamedTuple, Optional
 
 import numpy as np
@@ -26,6 +28,15 @@ import numpy as np
 LOG = logging.getLogger(__name__)
 
 _HYBRID = "hybrid"
+
+# standard names of the variables that can provide the surface pressure of the formula. The one of the
+# logarithm of surface pressure is not (yet) in the CF standard name table, the GRIB lnsp gets it from
+# the parameter component (see earthkit.data.field.grib.parameter).
+_SP_STANDARD_NAME = "surface_air_pressure"
+_LNSP_STANDARD_NAME = "logarithm_of_surface_air_pressure"
+
+# default name of the coordinate computed from lnsp and of the missing surface pressure variable
+_PS_NAME = "ps"
 
 
 class _VarInfo(NamedTuple):
@@ -36,8 +47,6 @@ class _VarInfo(NamedTuple):
     level_type: Optional[str]
     # (A, B) half level coefficients as arrays, None when not available
     coefficients: Optional[tuple]
-    # number of trailing horizontal (field) dimensions of the variable
-    num_field_dims: int
 
 
 def _get_coefficients(vertical):
@@ -88,7 +97,7 @@ def collect_level_dims(var_builders, tensor_coords, rename_variable):
         vertical = vb.tensor.source[0].vertical
         level_type = vertical.level_type()
         coeffs = _get_coefficients(vertical) if level_type == _HYBRID else None
-        info = _VarInfo(rename_variable(name), level_type, coeffs, len(vb.tensor.field_dims))
+        info = _VarInfo(rename_variable(name), level_type, coeffs)
         for d in level_dims:
             result.setdefault(d, []).append(info)
     return result
@@ -102,8 +111,11 @@ def _final_name(profile, dim):
     return next(iter(ds.dims))
 
 
-def _hybrid_model(dim, infos, levels):
-    """Return the model for the level dimension or None when it does not qualify."""
+def _hybrid_model(dim, infos, levels, ps_name):
+    """Return the model for the level dimension or None when it does not qualify.
+
+    ``ps_name`` is the name of the variable the ``ps`` term of the formula refers to.
+    """
     from earthkit.data.field.cf import AtmosphereHybridSigmaPressureCoordinate
 
     if any(x.level_type != _HYBRID for x in infos):
@@ -124,18 +136,133 @@ def _hybrid_model(dim, infos, levels):
             return None
 
     try:
-        return AtmosphereHybridSigmaPressureCoordinate.from_half_levels(A, B, levels=levels)
+        return AtmosphereHybridSigmaPressureCoordinate.from_half_levels(A, B, levels=levels, ps_name=ps_name)
     except ValueError as e:
         LOG.warning("Cannot create the CF hybrid coordinate for dimension %s: %s", dim, e)
         return None
 
 
+def _name_candidates(name):
+    yield name
+    i = 1
+    while True:
+        yield f"{name}_{i}"
+        i += 1
+
+
+def _free_name(dataset, name):
+    """Return ``name``, or ``name_1``, ``name_2``, ... if it is used, that is not used in ``dataset``.
+
+    Variable, coordinate and dimension names are all taken.
+    """
+    taken = set(dataset.variables) | set(dataset.dims)
+    return next(x for x in _name_candidates(name) if x not in taken)
+
+
+def _find_surface_pressure(dataset, dim, var_dims):
+    """Find the surface pressure variable that goes with the hybrid level variables of a level dimension.
+
+    The candidates are the data variables with the ``standard_name`` attribute of the surface pressure
+    (:data:`_SP_STANDARD_NAME`) or of the logarithm of the surface pressure (:data:`_LNSP_STANDARD_NAME`).
+    A candidate matches when its dimensions are those of every hybrid level variable without the level
+    dimension ``dim`` (in the same order). Inside a dataset a coordinate name has one set of values, so equal
+    dimensions mean equal coordinates. The logarithm is preferred and the first match in the order of the
+    dataset is used.
+
+    Parameters
+    ----------
+    dataset: xarray.Dataset
+        The dataset, before the vertical coordinate is added.
+    dim: str
+        The name of the level dimension.
+    var_dims: iterable of tuple
+        The dimensions of the hybrid level variables on ``dim``.
+
+    Returns
+    -------
+    tuple or None
+        ``(standard_name, variable name)`` of the match or None.
+    """
+    expected = {tuple(d for d in dims if d != dim) for dims in var_dims}
+    if len(expected) != 1:
+        return None
+    expected = next(iter(expected))
+
+    found = {}
+    for name in dataset.data_vars:
+        var = dataset.variables[name]
+        standard_name = var.attrs.get("standard_name")
+        if (
+            isinstance(standard_name, str)
+            and standard_name in (_LNSP_STANDARD_NAME, _SP_STANDARD_NAME)
+            and standard_name not in found
+            and var.dims == expected
+        ):
+            found[standard_name] = name
+
+    for standard_name in (_LNSP_STANDARD_NAME, _SP_STANDARD_NAME):
+        if standard_name in found:
+            return standard_name, found[standard_name]
+    return None
+
+
+def _exp(x):
+    """Return the exponential of the logarithm of the surface pressure."""
+    return np.exp(x)
+
+
+def _surface_pressure_from_lnsp(lnsp_name, lnsp, lazy):
+    """Return the variable ``exp(lnsp)``, i.e. the surface pressure in Pa.
+
+    It has the dimensions and the dtype of ``lnsp``. When ``lazy`` is True nothing is computed here, the
+    exponential is applied when the values are read (and the values of ``lnsp`` are read again).
+    """
+    import xarray
+
+    attrs = {
+        "standard_name": _SP_STANDARD_NAME,
+        "units": "Pa",
+        "long_name": "surface air pressure",
+        "comment": f"computed as exp({lnsp_name})",
+    }
+
+    lazy_elemwise_func = None
+    if lazy:
+        try:
+            # semi-private xarray function, so it may be missing
+            from xarray.coding.variables import lazy_elemwise_func
+        except ImportError:
+            LOG.debug("Cannot compute the surface pressure lazily, it is computed now", exc_info=True)
+
+    if lazy_elemwise_func is not None:
+        # _data is the lazily indexed array of the backend (lazy_load=True)
+        data = lazy_elemwise_func(lnsp._data, _exp, lnsp.dtype)
+    else:
+        data = _exp(lnsp.data)
+
+    return xarray.Variable(lnsp.dims, data, attrs)
+
+
 def add_hybrid_coordinates(dataset, level_dims, profile):
     """Add the CF hybrid sigma-pressure coordinate to the qualifying level dimensions of a dataset.
 
-    The coordinate (``ap``, ``b``, ``p0``, bounds, the all-NaN ``ps`` placeholder on the horizontal
-    grid and ``formula_terms``) is added as coordinates, so the data variables are unchanged. The level
-    values remain the model level numbers.
+    The coordinate (``ap``, ``b``, ``p0``, bounds and ``formula_terms``) is added as coordinates, so the
+    data variables are unchanged. The level values remain the model level numbers.
+
+    The ``ps`` term of the ``formula_terms`` is filled from a surface pressure variable of the dataset,
+    which is found by its ``standard_name`` attribute and must have the dimensions of the hybrid level
+    variables without the level dimension (see :func:`_find_surface_pressure`):
+
+    - if the logarithm of the surface pressure (``logarithm_of_surface_air_pressure``) is found, the new
+      coordinate ``ps`` is added with the values ``exp(lnsp)``. It is computed lazily when ``profile.lazy_load``
+      is True and immediately otherwise. The ``ps`` term refers to it.
+    - otherwise, if the surface pressure (``surface_air_pressure``) is found, the ``ps`` term refers to it.
+      Nothing is added.
+    - otherwise the ``ps`` term refers to a variable that is not in the dataset and a :class:`UserWarning` is
+      emitted for the level dimension.
+
+    The names of the new variable and of the missing variable are ``ps``, or ``ps_1``, ``ps_2``, ... when
+    the name is used in the dataset.
 
     Parameters
     ----------
@@ -161,17 +288,36 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
         if name not in dataset.dims or dataset.variables[name].dims != (name,):
             continue
 
-        model = _hybrid_model(name, infos, dataset.variables[name].values)
+        var_dims = [dataset.variables[x.name].dims for x in infos if x.name in dataset.variables]
+        if not var_dims:
+            continue
+
+        found = _find_surface_pressure(dataset, name, var_dims)
+        kind, source = found if found is not None else (None, None)
+
+        # name of the variable the ps term refers to
+        if kind == _SP_STANDARD_NAME:
+            ps_name = source
+        else:
+            ps_name = _free_name(dataset, _PS_NAME)
+
+        model = _hybrid_model(name, infos, dataset.variables[name].values, ps_name)
         if model is None:
             continue
 
-        # the horizontal dims are the last dims of a variable
-        first = infos[0]
-        if first.name not in dataset.variables:
-            continue
-        dims = dataset.variables[first.name].dims
-        ps_dims = {d: dataset.sizes[d] for d in dims[len(dims) - first.num_field_dims :]}
+        if kind is None:
+            warnings.warn(
+                f"No variable with the standard_name {_SP_STANDARD_NAME!r} or {_LNSP_STANDARD_NAME!r} and the "
+                f"dimensions of the hybrid level variables without {name!r} was found for the hybrid level "
+                f"dimension {name!r}. The 'ps' term of the formula_terms of the parametric vertical coordinate "
+                f"refers to the missing variable {ps_name!r}.",
+                UserWarning,
+                stacklevel=2,
+            )
+        elif kind == _LNSP_STANDARD_NAME:
+            ps_var = _surface_pressure_from_lnsp(source, dataset.variables[source], profile.lazy_load)
+            dataset = dataset.assign_coords({ps_name: ps_var})
 
-        dataset = add_parametric_vertical(dataset, model, name, ps_dims=ps_dims)
+        dataset = add_parametric_vertical(dataset, model, name)
 
     return dataset

@@ -13,6 +13,11 @@ from earthkit.data.field.handler.parameter import ParameterFieldComponentHandler
 from .collector import GribContextCollector
 from .core import GribFieldComponentHandler
 
+# GRIB paramId of the logarithm of surface pressure (lnsp)
+_LNSP_PARAM_ID = 152
+# not (yet) a CF standard name, see GribParameterBuilder._build_dict
+_LNSP_STANDARD_NAME = "logarithm_of_surface_air_pressure"
+
 
 class GribParameterBuilder:
     """Builder for creating parameter components from GRIB message handles.
@@ -50,6 +55,15 @@ class GribParameterBuilder:
         if standard_name == "unknown":
             # ecCodes may return "unknown" for unresolved cfName. None is safer downstream
             standard_name = None
+
+        # TEMPORARY exception: ecCodes has no cfName for the logarithm of surface pressure (paramId 152, "lnsp"),
+        # because the name is not (yet) in the CF standard name table. Until it is added there, the standard
+        # name "logarithm_of_surface_air_pressure" is hard-coded here, so that e.g. the xarray engine can
+        # recognise the field as the surface pressure of the hybrid vertical coordinate. Only the paramId is
+        # checked (not the shortName) and a cfName resolved by ecCodes is never overwritten.
+        # TODO: remove this when the name is in the CF table and in ecCodes.
+        if standard_name is None and handle.get("paramId", ktype=int, default=None) == _LNSP_PARAM_ID:
+            standard_name = _LNSP_STANDARD_NAME
 
         long_name = _get("name", None)
 
