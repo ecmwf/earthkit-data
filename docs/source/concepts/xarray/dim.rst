@@ -152,6 +152,16 @@ The following example demonstrates the vertical dimensions modes:
 - :ref:`/tutorials/xr_engine/xarray_engine_level.ipynb`
 
 
+.. note::
+
+    In ECMWF MARS archive, the logarithm of the surface pressure (``lnsp``) is usually stored on model (hybrid) level 1.
+    The Xarray engine treats it as a surface variable instead: it reads the field with the level type
+    "surface" and no level. The metadata of the field itself is not changed.
+    The ``level_type`` attribute of the ``lnsp`` variable still says "hybrid".
+
+    ``lnsp`` is also used to compute the ``ps`` coordinate for hybrid levels, see :ref:`xr_hybrid_level_ps`.
+
+
 .. _xr_hybrid_level_cf:
 
 Hybrid levels and the CF vertical coordinate

@@ -1385,3 +1385,506 @@ def test_xr_engine_hybrid_netcdf_roundtrip_missing_ps(tmp_path):
         np.testing.assert_allclose(model.ap, ds["ap"].values)
     finally:
         ds2.close()
+
+
+# lnsp is a surface variable: it never has a vertical dimension
+
+# the names of the vertical dimensions in the modes of the level dimensions
+VERTICAL_DIM_NAMES = {"level", "level_type", "hybrid", "level_and_type"}
+
+
+def check_lnsp_surface(ds, lnsp="lnsp"):
+    """Check that lnsp has no vertical dimension and that its values are not changed."""
+    var = ds[lnsp]
+    assert not set(var.dims) & VERTICAL_DIM_NAMES, var.dims
+    assert var.dims[-2:] == ("latitude", "longitude")
+
+    ref = ml_lnsp_field().to_numpy()
+    np.testing.assert_array_equal(np.asarray(var.values).reshape(ref.shape), ref)
+
+
+def check_t_values(ds):
+    ref = ml_fieldlist().sel({"parameter.variable": "t"}).order_by("vertical.level").to_numpy()
+    values = np.asarray(ds["t"].values)
+    assert values.size == ref.size
+    np.testing.assert_array_equal(values.reshape(ref.shape), ref)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_default(lazy_load):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(lazy_load=lazy_load)
+
+    assert ds["lnsp"].dims == ("latitude", "longitude")
+    assert ds["t"].dims == ("level", "latitude", "longitude")
+    check_lnsp_surface(ds)
+    check_t_values(ds)
+    # the attribute is the one of the field, it is not changed
+    assert ds["lnsp"].attrs["level_type"] == "hybrid"
+    assert "level" not in ds["lnsp"].attrs
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+
+    # the fields are not changed
+    fl2 = ds.earthkit.to_fieldlist()
+    f = fl2.sel({"parameter.variable": "lnsp"})[0]
+    assert f.get("vertical.level_type") == "hybrid"
+    assert f.get("vertical.level") == 1
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_level_per_type(lazy_load):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(level_dim_mode="level_per_type", lazy_load=lazy_load)
+
+    assert ds["lnsp"].dims == ("latitude", "longitude")
+    assert ds["t"].dims == ("hybrid", "latitude", "longitude")
+    assert "level" not in ds.dims
+    assert "level_type" not in ds.variables
+    check_lnsp_surface(ds)
+    check_t_values(ds)
+    names = check_hybrid(ds, "hybrid", A, B)
+    check_ps_lnsp(ds, names)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_level_and_type(lazy_load):
+    ds = ml_fieldlist().to_xarray(level_dim_mode="level_and_type", squeeze=False, lazy_load=lazy_load)
+
+    assert ds["t"].dims == ("forecast_reference_time", "step", "level_and_type", "latitude", "longitude")
+    assert ds["t"].sizes["level_and_type"] == 35
+    # lnsp does not have the combined level and level type, even with squeeze=False
+    assert ds["lnsp"].dims == ("forecast_reference_time", "step", "latitude", "longitude")
+    check_lnsp_surface(ds)
+    # the values of the dimension only come from the fields of t
+    assert all(v.endswith("hybrid") for v in ds["level_and_type"].values.tolist())
+    check_no_hybrid(ds)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+@pytest.mark.parametrize(
+    "kwargs,level_type_dim",
+    [
+        ({"squeeze": False}, True),
+        ({"ensure_dims": ["level", "level_type"]}, True),
+        ({"ensure_dims": ["level"]}, False),
+        ({"ensure_dims": ["level_type"]}, True),
+    ],
+)
+def test_xr_engine_lnsp_surface_keep_dims(kwargs, level_type_dim, lazy_load):
+    # t keeps its level and level type dimensions, lnsp has none
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(lazy_load=lazy_load, **kwargs)
+
+    t_dims = ds["t"].dims
+    assert t_dims[-2:] == ("latitude", "longitude")
+    assert "level" in t_dims
+    assert ds.sizes["level"] == 35
+    assert ("level_type" in t_dims) == level_type_dim
+    if "level_type" in t_dims:
+        assert ds["level_type"].values.tolist() == ["hybrid"]
+    else:
+        assert "level_type" not in ds.variables
+    check_lnsp_surface(ds)
+    check_t_values(ds)
+    # the level type dimension of t is not a dimension of ps
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+    assert "level_type" not in ds["ps"].dims
+    assert "level" not in ds["ps"].dims
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_allow_holes(lazy_load):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(allow_holes=True, lazy_load=lazy_load)
+
+    # lnsp does not add "surface" to the level types of the global tensor
+    assert "level_type" not in ds.variables
+    assert "level_type" not in ds.dims
+    assert ds["t"].dims == ("level", "latitude", "longitude")
+    check_lnsp_surface(ds)
+    check_t_values(ds)
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_allow_holes_no_squeeze(lazy_load):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(allow_holes=True, squeeze=False, lazy_load=lazy_load)
+
+    assert ds["level_type"].values.tolist() == ["hybrid"]
+    assert ds.sizes["level"] == 35
+    assert ds["t"].dims == ("forecast_reference_time", "step", "level", "level_type", "latitude", "longitude")
+    assert ds["lnsp"].dims == ("forecast_reference_time", "step", "latitude", "longitude")
+    check_lnsp_surface(ds)
+    # there is no slab of t for a "surface" level type, filled with NaN
+    assert not np.isnan(ds["t"].values).any()
+    check_t_values(ds)
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+    assert ds["ps"].dims == ("forecast_reference_time", "step", "latitude", "longitude")
+
+
+@pytest.mark.cache
+def test_xr_engine_lnsp_surface_allow_holes_fill_metadata():
+    # a user patch gives the level 0 to the fields without a level, e.g. lnsp: the level 0 is not
+    # a level of the dataset, whose levels are the ones of t
+    fl = ml_fieldlist()
+    ds = fl.to_xarray(allow_holes=True, fill_metadata={"vertical.level": 0})
+
+    levels = list(fl.sel({"parameter.variable": "t"}).unique("vertical.level")["vertical.level"])
+    assert len(levels) == 35
+    assert ds["level"].values.tolist() == levels
+    assert ds["t"].dims == ("level", "latitude", "longitude")
+    assert not np.isnan(ds["t"].values).any()
+    assert "level_type" not in ds.variables
+    check_lnsp_surface(ds)
+    check_t_values(ds)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_lnsp_surface_dims_as_attrs(lazy_load):
+    ds = ml_fieldlist().to_xarray(dims_as_attrs=["level", "level_type"], lazy_load=lazy_load)
+
+    check_lnsp_surface(ds)
+    # no attribute from the dimension "level" for lnsp
+    assert "level" not in ds["lnsp"].attrs
+    assert "vertical.level" not in ds["lnsp"].attrs
+    # the level type of lnsp is not an attribute of the dimension, only the one of the field
+    assert ds["lnsp"].attrs["level_type"] == "hybrid"
+    assert ds["t"].dims == ("level", "latitude", "longitude")
+    assert ds["t"].attrs["level_type"] == "hybrid"
+
+
+@pytest.mark.cache
+def test_xr_engine_lnsp_surface_dims_as_attrs_no_squeeze():
+    fl = ml_fieldlist()
+
+    with no_ps_warning():
+        ds = fl.to_xarray(dims_as_attrs=["level", "level_type"], squeeze=False)
+
+    check_lnsp_surface(ds)
+    assert "level" not in ds["lnsp"].attrs
+    assert ds["t"].dims == ("forecast_reference_time", "step", "level", "latitude", "longitude")
+    assert "level_type" not in ds.variables
+    names = check_hybrid(ds, "level", *ml_coefficients(fl))
+    check_ps_lnsp(ds, names)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("kwargs", [{}, {"squeeze": False}, {"allow_holes": True, "squeeze": False}])
+def test_xr_engine_lnsp_surface_user_remapping(kwargs):
+    # the variable names are made from a remapped key: lnsp is found from the field, not from the variable key
+    fl = ml_fieldlist()
+
+    with no_ps_warning():
+        ds = fl.to_xarray(remapping={"vname": "{parameter.variable}_v"}, variable_key="vname", **kwargs)
+
+    assert sorted(ds.data_vars) == ["lnsp_v", "t_v"]
+    assert "level" in ds["t_v"].dims
+    check_lnsp_surface(ds, lnsp="lnsp_v")
+    names = check_hybrid(ds, "level", *ml_coefficients(fl))
+    check_ps_lnsp(ds, names, lnsp="lnsp_v")
+
+
+@pytest.mark.cache
+def test_xr_engine_lnsp_surface_split_level_type():
+    fl = ml_fieldlist()
+
+    # the dataset of t has no surface pressure
+    with pytest.warns(UserWarning, match=MISSING_PS):
+        datasets, split_coords = fl.to_xarray(split_dims=["vertical.level_type"])
+
+    assert len(datasets) == 2
+    by_type = {c["vertical.level_type"]: ds for ds, c in zip(datasets, split_coords)}
+    assert sorted(by_type) == ["hybrid", "surface"]
+
+    assert sorted(by_type["hybrid"].data_vars) == ["t"]
+    assert by_type["hybrid"]["t"].dims == ("level", "latitude", "longitude")
+    check_t_values(by_type["hybrid"])
+
+    assert sorted(by_type["surface"].data_vars) == ["lnsp"]
+    assert by_type["surface"]["lnsp"].dims == ("latitude", "longitude")
+    check_lnsp_surface(by_type["surface"])
+    check_no_hybrid(by_type["surface"])
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {},
+        {"squeeze": False},
+        {"ensure_dims": ["level", "level_type"]},
+        {"level_dim_mode": "level_per_type", "squeeze": False},
+        {"level_dim_mode": "level_and_type", "squeeze": False},
+        {"allow_holes": True},
+        {"allow_holes": True, "squeeze": False},
+        {"dims_as_attrs": ["level", "level_type"]},
+    ],
+)
+def test_xr_engine_lnsp_surface_only_lnsp(kwargs):
+    # the dataset only has lnsp
+    fl = ml_fieldlist().sel({"parameter.variable": "lnsp"})
+    assert len(fl) == 1
+
+    ds = fl.to_xarray(**kwargs)
+
+    assert list(ds.data_vars) == ["lnsp"]
+    check_lnsp_surface(ds)
+    assert not set(ds.dims) & VERTICAL_DIM_NAMES
+    assert not set(ds.variables) & VERTICAL_DIM_NAMES
+    assert "level" not in ds["lnsp"].attrs
+    check_no_hybrid(ds)
+
+
+def test_xr_engine_lnsp_surface_override_getter():
+    from earthkit.data.xr_engine.level import override_lnsp_vertical
+
+    def make_get(variable, calls):
+        values = {"parameter.variable": variable, "vertical.level_type": "hybrid", "vertical.level": 1, "other": 5}
+
+        def get(key, default=None, **kwargs):
+            calls.append(key)
+            return values.get(key, default)
+
+        return get
+
+    # lnsp: the vertical keys are overridden
+    calls = []
+    get = override_lnsp_vertical(make_get("lnsp", calls))
+    assert get("vertical.level_type") == "surface"
+    assert get("vertical.level", default=0, astype=int) is None
+    assert get("other") == 5
+    assert get("parameter.variable") == "lnsp"
+    assert calls == ["parameter.variable", "parameter.variable", "other", "parameter.variable"]
+
+    # another variable is not changed, and parameter.variable is only read for the vertical keys
+    calls = []
+    get = override_lnsp_vertical(make_get("t", calls))
+    assert get("vertical.level_type") == "hybrid"
+    assert get("vertical.level") == 1
+    assert get("other") == 5
+    assert calls == ["parameter.variable", "vertical.level_type", "parameter.variable", "vertical.level", "other"]
+
+
+@pytest.mark.cache
+def test_xr_engine_lnsp_surface_remapping_object():
+    from earthkit.data.core.order import Patch, Remapping
+    from earthkit.data.xr_engine.profile import RemappingBuilder
+
+    fl = ml_fieldlist()
+    lnsp = ml_lnsp_field()
+    t = ml_t_fields()[0]
+    assert t.get("vertical.level") == 1
+
+    # the inner remapping is empty but the object must be used by sel() and order_by()
+    remapping = RemappingBuilder(None).build()
+    assert isinstance(remapping, Patch)
+    assert remapping
+    assert remapping.lists == {}
+    assert remapping.as_dict() == {}
+
+    assert lnsp.get("vertical.level_type", remapping=remapping) == "surface"
+    assert lnsp.get("vertical.level", remapping=remapping) is None
+    assert t.get("vertical.level_type", remapping=remapping) == "hybrid"
+    assert t.get("vertical.level", remapping=remapping) == 1
+
+    sel = fl.sel({"vertical.level_type": "surface"}, remapping=remapping)
+    assert len(sel) == 1
+    assert sel[0].get("parameter.variable") == "lnsp"
+    assert len(fl.sel({"vertical.level_type": "hybrid"}, remapping=remapping)) == 35
+    # the raw fields are not changed
+    assert len(fl.sel({"vertical.level_type": "hybrid"})) == 36
+
+    ordered = fl.order_by({"vertical.level_type": ["surface", "hybrid"]}, remapping=remapping)
+    assert ordered[0].get("parameter.variable") == "lnsp"
+
+    # a user remapping is used innermost: the compound key sees the overridden values
+    remapping = RemappingBuilder({"lt": "{vertical.level_type}{vertical.level}"}).build()
+    assert isinstance(remapping, Patch)
+    assert remapping
+    assert list(remapping.lists) == ["lt"]
+    assert remapping.components("lt") == ["vertical.level_type", "vertical.level"]
+    assert remapping.as_dict() == {"lt": "{vertical.level_type}{vertical.level}"}
+    assert lnsp.get("lt", remapping=remapping) == "surface"
+    assert t.get("lt", remapping=remapping) == "hybrid1"
+
+    # the user patches are applied after the override, the remapping definitions are still available
+    patch = {"vertical.level": lambda x: x if x is not None else 0}
+    remapping = RemappingBuilder({"lt": "{vertical.level_type}{vertical.level}"}, patch).build()
+    assert isinstance(remapping.proc, Patch)
+    assert not isinstance(remapping.proc, Remapping)
+    assert list(remapping.lists) == ["lt"]
+    assert remapping.components("lt") == ["vertical.level_type", "vertical.level"]
+    assert lnsp.get("vertical.level", remapping=remapping) == 0
+    assert lnsp.get("vertical.level_type", remapping=remapping) == "surface"
+    assert lnsp.get("lt", remapping=remapping) == "surface"
+    assert t.get("vertical.level", remapping=remapping) == 1
+
+
+# ps = exp(lnsp) when the hybrid level variables keep a level type dimension
+
+KEEP_LEVEL_TYPE = [
+    {"squeeze": False},
+    {"ensure_dims": ["level_type"]},
+    {"ensure_dims": ["level", "level_type"]},
+]
+
+
+def synthetic_members_with_lnsp(lnsp_members=(0, 1)):
+    return combine(
+        synthetic_fields("t", member=0),
+        synthetic_fields("t", member=1),
+        *(synthetic_sp_fields("lnsp", LNSP, member=m) for m in lnsp_members),
+    )
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+@pytest.mark.parametrize("kwargs", KEEP_LEVEL_TYPE)
+@pytest.mark.parametrize("profile", ["earthkit", "grib", "mars"])
+def test_xr_engine_hybrid_ps_lnsp_level_type_dim(profile, kwargs, lazy_load):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(profile=profile, lazy_load=lazy_load, **kwargs)
+
+    # t has a level type dimension with one value (the mars profile uses the mars level type), lnsp has not
+    assert "level_type" in ds["t"].dims
+    assert ds["level_type"].values.tolist() == ["ml" if profile == "mars" else "hybrid"]
+    assert "level_type" not in ds["lnsp"].dims
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+    assert ds["ps"].dims == ds["lnsp"].dims
+    assert "level_type" not in ds["ps"].dims
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+
+
+@pytest.mark.cache
+def test_xr_engine_hybrid_ps_lnsp_level_type_dim_values():
+    ds = ml_fieldlist().to_xarray(squeeze=False)
+
+    assert ds["ps"].dims == ("forecast_reference_time", "step", "latitude", "longitude")
+    lnsp = ml_lnsp_field().to_numpy()
+    np.testing.assert_allclose(ds["ps"].values.reshape(lnsp.shape), np.exp(lnsp))
+
+
+@pytest.mark.cache
+def test_xr_engine_hybrid_ps_lnsp_level_type_dim_renamed():
+    # the level type dimension is found from the dimensions of the profile, not from its name
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(squeeze=False, rename_dims={"level_type": "ltype", "level": "lev"})
+
+    assert ds["t"].dims == ("forecast_reference_time", "step", "lev", "ltype", "latitude", "longitude")
+    assert "level_type" not in ds.variables
+    names = check_hybrid(ds, "lev", A, B)
+    check_ps_lnsp(ds, names)
+    assert "ltype" not in ds["ps"].dims
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_hybrid_ps_lnsp_level_per_type_no_squeeze(lazy_load):
+    # in this mode the level type is not a dimension
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(level_dim_mode="level_per_type", squeeze=False, lazy_load=lazy_load)
+
+    assert ds["t"].dims == ("forecast_reference_time", "step", "hybrid", "latitude", "longitude")
+    names = check_hybrid(ds, "hybrid", A, B)
+    check_ps_lnsp(ds, names)
+    assert ds["ps"].dims == ("forecast_reference_time", "step", "latitude", "longitude")
+
+
+@pytest.mark.parametrize("lazy_load", [True, False])
+@pytest.mark.parametrize("kwargs", KEEP_LEVEL_TYPE[1:])
+def test_xr_engine_hybrid_ps_lnsp_level_type_dim_synthetic(kwargs, lazy_load):
+    with no_ps_warning():
+        ds = synthetic_members_with_lnsp().to_xarray(lazy_load=lazy_load, **kwargs)
+
+    assert ds["t"].dims == ("member", "level", "level_type", "values")
+    assert ds["lnsp"].dims == ("member", "values")
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_lnsp(ds, names)
+    assert ds["ps"].dims == ("member", "values")
+
+
+def test_xr_engine_hybrid_ps_lnsp_level_type_dim_synthetic_renamed():
+    with no_ps_warning():
+        ds = synthetic_members_with_lnsp().to_xarray(ensure_dims=["level_type"], rename_dims={"level_type": "ltype"})
+
+    assert ds["t"].dims == ("member", "level", "ltype", "values")
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_lnsp(ds, names)
+    assert ds["ps"].dims == ("member", "values")
+
+
+def test_xr_engine_hybrid_ps_missing_members_differ_level_type_dim():
+    # t has a member dimension and a level type dimension, lnsp has no member dimension: only the level
+    # type dimension is ignored
+    ds = to_xarray_missing_ps(synthetic_members_with_lnsp(lnsp_members=(0,)), ensure_dims=["level_type"])
+
+    assert ds["t"].dims == ("member", "level", "level_type", "values")
+    assert ds["lnsp"].dims == ("values",)
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_missing(ds, names)
+
+
+def test_xr_engine_hybrid_find_surface_pressure_ignore_dims():
+    import xarray as xr
+
+    from earthkit.data.xr_engine.parametric import _find_surface_pressure
+
+    ds = xr.Dataset({
+        "t": (("step", "level", "level_type", "x"), np.zeros((2, 3, 1, 4))),
+        "sp_x": (("x",), np.zeros(4), {"standard_name": SP}),
+        "lnsp": (("step", "x"), np.zeros((2, 4)), {"standard_name": LNSP}),
+        "sp": (("step", "x"), np.zeros((2, 4)), {"standard_name": SP}),
+    })
+    var_dims = [ds["t"].dims]
+
+    # the level type dimension is only ignored when it is given
+    assert _find_surface_pressure(ds, "level", var_dims) is None
+    assert _find_surface_pressure(ds, "level", var_dims, ["level_type"]) == (LNSP, "lnsp")
+    assert _find_surface_pressure(ds, "level", var_dims, {"level_type", "other"}) == (LNSP, "lnsp")
+    # the other dimensions are not ignored
+    assert _find_surface_pressure(ds, "level", var_dims, ["x"]) is None
+    assert _find_surface_pressure(ds, "level", var_dims, ["step", "level_type"]) == (SP, "sp_x")
+
+    # the order of the dimensions matters
+    assert _find_surface_pressure(ds, "level", [("level", "x", "step", "level_type")], ["level_type"]) is None
+
+    # the hybrid variables have different dimensions
+    var_dims = [("step", "level", "level_type", "x"), ("level", "level_type", "x")]
+    assert _find_surface_pressure(ds, "level", var_dims, ["level_type"]) is None
