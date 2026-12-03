@@ -159,15 +159,27 @@ def _free_name(dataset, name):
     return next(x for x in _name_candidates(name) if x not in taken)
 
 
-def _find_surface_pressure(dataset, dim, var_dims):
+def _level_type_dims(profile):
+    """Return the names in the final dataset of the level type dimensions of ``profile``.
+
+    The dimensions are the active :class:`LevelTypeDim` objects of ``profile.dims``, and their names are
+    the ones after the renaming, so the names are not guessed. A level type dimension is only in the
+    dataset when it is kept, e.g. when it has one value and ``squeeze`` is False or it is in ``ensure_dims``.
+    """
+    from .dim import LevelTypeDim
+
+    return {_final_name(profile, d.key) for d in profile.dims.to_list() if d.active and isinstance(d, LevelTypeDim)}
+
+
+def _find_surface_pressure(dataset, dim, var_dims, ignore_dims=()):
     """Find the surface pressure variable that goes with the hybrid level variables of a level dimension.
 
     The candidates are the data variables with the ``standard_name`` attribute of the surface pressure
     (:data:`_SP_STANDARD_NAME`) or of the logarithm of the surface pressure (:data:`_LNSP_STANDARD_NAME`).
     A candidate matches when its dimensions are those of every hybrid level variable without the level
-    dimension ``dim`` (in the same order). Inside a dataset a coordinate name has one set of values, so equal
-    dimensions mean equal coordinates. The logarithm is preferred and the first match in the order of the
-    dataset is used.
+    dimension ``dim`` and without the dimensions in ``ignore_dims`` (in the same order). Inside a dataset a
+    coordinate name has one set of values, so equal dimensions mean equal coordinates. The logarithm is
+    preferred and the first match in the order of the dataset is used.
 
     Parameters
     ----------
@@ -177,13 +189,17 @@ def _find_surface_pressure(dataset, dim, var_dims):
         The name of the level dimension.
     var_dims: iterable of tuple
         The dimensions of the hybrid level variables on ``dim``.
+    ignore_dims: iterable of str
+        The names of the other vertical dimensions of the hybrid level variables, i.e. the level type
+        dimension. The surface pressure does not have them.
 
     Returns
     -------
     tuple or None
         ``(standard_name, variable name)`` of the match or None.
     """
-    expected = {tuple(d for d in dims if d != dim) for dims in var_dims}
+    skip = {dim, *ignore_dims}
+    expected = {tuple(d for d in dims if d not in skip) for dims in var_dims}
     if len(expected) != 1:
         return None
     expected = next(iter(expected))
@@ -251,7 +267,9 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
 
     The ``ps`` term of the ``formula_terms`` is filled from a surface pressure variable of the dataset,
     which is found by its ``standard_name`` attribute and must have the dimensions of the hybrid level
-    variables without the level dimension (see :func:`_find_surface_pressure`):
+    variables without the level dimension and without the level type dimension, which the hybrid level
+    variables keep when it has one value only and ``squeeze`` is False or it is in ``ensure_dims`` (see
+    :func:`_find_surface_pressure`):
 
     - if the logarithm of the surface pressure (``logarithm_of_surface_air_pressure``) is found, the new
       coordinate ``ps`` is added with the values ``exp(lnsp)``. It is computed lazily when ``profile.lazy_load``
@@ -292,7 +310,7 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
         if not var_dims:
             continue
 
-        found = _find_surface_pressure(dataset, name, var_dims)
+        found = _find_surface_pressure(dataset, name, var_dims, _level_type_dims(profile))
         kind, source = found if found is not None else (None, None)
 
         # name of the variable the ps term refers to
@@ -308,9 +326,9 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
         if kind is None:
             warnings.warn(
                 f"No variable with the standard_name {_SP_STANDARD_NAME!r} or {_LNSP_STANDARD_NAME!r} and the "
-                f"dimensions of the hybrid level variables without {name!r} was found for the hybrid level "
-                f"dimension {name!r}. The 'ps' term of the formula_terms of the parametric vertical coordinate "
-                f"refers to the missing variable {ps_name!r}.",
+                f"dimensions of the hybrid level variables without {name!r} and the level type dimension was "
+                f"found for the hybrid level dimension {name!r}. The 'ps' term of the formula_terms of the "
+                f"parametric vertical coordinate refers to the missing variable {ps_name!r}.",
                 UserWarning,
                 stacklevel=2,
             )

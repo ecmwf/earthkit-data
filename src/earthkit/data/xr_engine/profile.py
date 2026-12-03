@@ -14,7 +14,10 @@ from abc import ABCMeta, abstractmethod
 
 from earthkit.utils.decorators import thread_safe_cached_property
 
+from earthkit.data.core.order import Patch
 from earthkit.data.utils import ensure_dict, ensure_iterable
+
+from .level import override_lnsp_vertical
 
 LOG = logging.getLogger(__name__)
 
@@ -22,6 +25,49 @@ LOG = logging.getLogger(__name__)
 GEO_KEYS = ["geography.unique_grid_id"]
 MANDATORY_KEYS = GEO_KEYS
 IGNORE_ATTRS = ["geography.unique_grid_id"]
+
+
+class LnspSurfacePatch(Patch):
+    """Remapping that makes an lnsp field a surface field (no level) for the xarray engine.
+
+    The override of the vertical metadata of lnsp is the innermost one: it is applied to the field
+    getter before the user remapping and patches, so they can use it (e.g. in a remapping that
+    combines the level and the level type).
+
+    Parameters
+    ----------
+    remapping: :class:`Remapping` or :class:`Patch`
+        The remapping built from the user remapping and patches.
+    """
+
+    def __init__(self, remapping):
+        super().__init__(remapping, None, None)
+
+    def __call__(self, func):
+        return self.proc(override_lnsp_vertical(func))
+
+    def __bool__(self):
+        # sel() and order_by() only apply a remapping when it is truthy, which for a Patch would
+        # depend on the content of the inner remapping, which can be empty
+        return True
+
+    @property
+    def _remapping(self):
+        # the user patches (a Patch) wrap the user remapping (a Remapping), which has the key definitions
+        remapping = self.proc
+        while isinstance(remapping, Patch):
+            remapping = remapping.proc
+        return remapping
+
+    @property
+    def lists(self):
+        return self._remapping.lists
+
+    def components(self, name):
+        return self._remapping.components(name)
+
+    def as_dict(self):
+        return self.proc.as_dict()
 
 
 class RemappingBuilder:
@@ -32,7 +78,7 @@ class RemappingBuilder:
     def build(self):
         from earthkit.data.core.order import build_remapping
 
-        return build_remapping(self.remappings, patch=self.patch)
+        return LnspSurfacePatch(build_remapping(self.remappings, patch=self.patch))
 
     def add(self, remapping, patch=None):
         self.remappings.update(remapping)
