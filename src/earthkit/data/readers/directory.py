@@ -58,6 +58,10 @@ class DirectoryReader(Reader):
                 if filter(full):
                     self._content.append(full)
 
+    @property
+    def skip_unknown_warning(self):
+        return getattr(self.source, "skip_unknown_warning", False)
+
     def mutate(self):
         return self
 
@@ -84,6 +88,7 @@ class DirectoryReader(Reader):
                     merger=self.merger,
                     stream=self.stream,
                     parts=self.parts,
+                    skip_unknown_warning=self.skip_unknown_warning,
                     **self._source_kwargs,
                 )
             )
@@ -100,6 +105,7 @@ class DirectoryReader(Reader):
                             merger=self.merger,
                             stream=self.stream,
                             parts=self.parts,
+                            skip_unknown_warning=self.skip_unknown_warning,
                             **self._source_kwargs,
                         )
                     )

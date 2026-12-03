@@ -27,7 +27,7 @@ class UnknownReaderBase(Reader):
         super().__init__(source, path)
         self.magic = magic
         self.content_type = content_type
-        self.skip_warning = skip_warning
+        self.skip_warning = skip_warning or getattr(source, "skip_unknown_warning", False)
 
     def ignore(self):
         # Used by multi-source
