@@ -203,6 +203,7 @@ The CF parametric coordinate is the auxiliary coordinate ``eta`` defined on the 
         "bounds": "eta_bnds",
     }
 
+The ``ps`` term of ``formula_terms`` is the name of the surface pressure variable, which is not always ``ps`` (see :ref:`xr_hybrid_level_ps`).
 The name ``eta`` is used for all the level dimension modes (``"level"`` and ``"level_per_type"``). The terms of the
 formula and the bounds are added to the dataset as coordinates (not as data variables):
 
@@ -234,30 +235,109 @@ formula and the bounds are added to the dataset as coordinates (not as data vari
        ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``. There is no bounds variable for the level
        dimension coordinate itself.
    * - ``ps``
-     - horizontal dimensions only (e.g. ``latitude``, ``longitude`` or ``values``)
-     - Surface pressure in Pa (``standard_name="surface_air_pressure"``). It is a placeholder filled with NaN.
-
-A field knows the A/B coefficients but not the surface pressure, so earthkit-data does not fill ``ps``.
-Assign it to compute the pressure, ``p = ap + b * ps``, for example from the logarithm of the surface pressure:
-
-.. code-block:: python
-
-    import numpy as np
-
-    ds = ds.assign_coords(ps=np.exp(lnsp))  # lnsp: a DataArray on the same horizontal grid
-    p = ds["ap"] + ds["b"] * ds["ps"]
+     - the dimensions of the logarithm of the surface pressure (e.g. ``latitude``, ``longitude`` or ``values``)
+     - Surface pressure in Pa (``standard_name="surface_air_pressure"``), computed as ``exp(lnsp)``. It is only added when the
+       logarithm of the surface pressure is found in the dataset, see :ref:`xr_hybrid_level_ps`. Otherwise there is no ``ps`` coordinate.
 
 The coordinates are written as variables when the dataset is saved to netCDF, so the file describes the hybrid
-coordinate following CF through ``eta``, with one exception: ``ps`` is NaN until it is filled.
+coordinate following CF through ``eta``. The ``ps`` term refers to a variable of the file when the surface pressure was found,
+see :ref:`xr_hybrid_level_ps`.
 
 The names above are resolved against the final dataset, after any renaming of the variables and dimensions. When a name is already
 taken, the existing variable is reused if it is identical to the new one, otherwise the new variable is renamed
-``<name>_1``, ``<name>_2``, etc. (e.g. ``ps_1`` or ``eta_1``) and ``formula_terms`` and ``bounds`` are updated accordingly.
+``<name>_1``, ``<name>_2``, etc. (e.g. ``b_1`` or ``eta_1``) and ``formula_terms`` and ``bounds`` are updated accordingly.
+The surface pressure follows the same rule (e.g. ``ps_1``), see below.
 
 .. note::
 
     The A/B coefficients are taken from the first field of each variable on the vertical dimension. A change of A/B
     within a single variable is not detected.
+
+
+.. _xr_hybrid_level_ps:
+
+Surface pressure in the formula
+~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+
+The pressure on the full levels is ``p = ap + b * ps``. A field knows the A/B coefficients but not the surface pressure, so
+the ``ps`` term of ``formula_terms`` is filled from a surface pressure variable of the dataset. It is searched for in
+the dataset that has been built (after the variables and the dimensions were renamed or dropped), before the coordinates above are added.
+A data variable is a candidate when its ``standard_name`` attribute is
+
+- ``"surface_air_pressure"``: the surface pressure (e.g. the GRIB parameter ``sp``)
+- ``"logarithm_of_surface_air_pressure"``: the logarithm of the surface pressure (e.g. the GRIB parameter ``lnsp``). It is not
+  a CF standard name yet (it will be proposed). earthkit-data sets it for the GRIB parameter ``lnsp`` (paramId 152) until ecCodes
+  provides it, so every dataset generated from GRIB data with ``lnsp`` has this ``standard_name`` attribute on that variable,
+  also when it has no hybrid levels.
+
+The name of the variable or the metadata key ``parameter.variable`` are never used. A candidate matches when its dimensions are
+those of every hybrid level variable without the level dimension (in the same order), e.g. ``(latitude, longitude)`` for
+``t(level, latitude, longitude)``. When both kinds of candidates match, the logarithm is preferred. When several variables have the same
+standard name, the first one in the dataset is used.
+
+.. list-table:: The ``ps`` term
+   :header-rows: 1
+
+   * - Matching variable
+     - ``ps`` term
+     - Added to the dataset
+   * - ``surface_air_pressure``
+     - the name of the variable
+     - Nothing. The variable stays a data variable and a field.
+   * - ``logarithm_of_surface_air_pressure``
+     - ``ps``
+     - The new coordinate ``ps`` = ``exp(lnsp)``.
+   * - none
+     - ``ps`` (or the next free name)
+     - Nothing: the term refers to a variable that is not in the dataset (see below).
+
+When the logarithm of the surface pressure is found, the new coordinate ``ps`` has the dimensions and the data type of the logarithm and the attributes
+``standard_name="surface_air_pressure"``, ``units="Pa"``, ``long_name="surface air pressure"`` and ``comment="computed as exp(<name of lnsp>)"``.
+The logarithm itself is unchanged. As ``ps`` is a coordinate, ``ds.earthkit.to_fieldlist()`` does not get an extra field. It follows ``lazy_load``:
+
+- ``lazy_load=True``: the exponential is computed lazily, when the values are read. Reading ``ps`` reads the values of the logarithm again.
+- ``lazy_load=False``: ``ps`` is computed in memory when the dataset is generated.
+
+If the name ``ps`` is already used in the dataset (by a variable, a coordinate or a dimension), the next free name from ``ps_1``, ``ps_2``, etc. is used instead,
+both for the coordinate and for the term.
+
+When there is no matching variable, no ``ps`` variable is created. The ``ps`` term then refers to a variable that is not in the dataset, so the
+parametric coordinate is not fully CF-compliant, and a ``UserWarning`` is emitted for each hybrid level dimension. To make the formula usable assign a
+variable with the name given by the ``ps`` term, e.g. the surface pressure in Pa on the horizontal dimensions of the data.
+
+.. code-block:: python
+
+    import warnings
+
+    from earthkit.data.field.cf import parse_formula_terms
+
+    with warnings.catch_warnings():
+        # no sp or lnsp: UserWarning about the missing surface pressure
+        warnings.simplefilter("ignore", UserWarning)
+        ds = fl.to_xarray()
+
+    # the name of the variable the ps term refers to
+    ps_name = parse_formula_terms(ds["eta"].attrs["formula_terms"])["ps"]
+    ds = ds.assign_coords({ps_name: surface_pressure})  # a DataArray in Pa on the horizontal grid
+
+    # pressure on the full levels
+    p = ds["ap"] + ds["b"] * ds[ps_name]
+
+The matching has the following limits:
+
+- The surface pressure is matched by dimensions only, not by the values of the coordinates. A dimension that has a single value is squeezed
+  (see :ref:`xr_squeeze_and_ensure_dims`) and leaves no coordinate, so it is not compared: for example ``t`` of one ensemble member and ``sp`` of
+  another single member have the same dimensions and match.
+- The ``standard_name`` attribute must be available on the data variables. This is the case for the ``"earthkit"``, ``"grib"`` and ``"mars"`` profiles. A custom ``variable_attrs``
+  without the standard name or renaming it with ``rename_attrs`` turns the detection off, and the surface pressure is reported as missing.
+- When the dataset is split (see ``split_dims``) the surface pressure can end up in another dataset than the hybrid level variables. The dataset
+  with the hybrid levels then has no surface pressure and the warning is emitted for it.
+- A surface pressure on another grid than the hybrid level variables is an error when the dataset is generated, as for any other variables on different grids.
+
+.. note::
+
+    When a netCDF file with a ``ps`` term that refers to a missing variable is opened with ``xarray.open_dataset(path, decode_coords="all")``, xarray warns and removes
+    the ``formula_terms`` attribute of ``eta``. The default value of ``decode_coords`` is not affected, and neither are the datasets with a surface pressure variable.
 
 
 .. _xr_chem_optical_dims:

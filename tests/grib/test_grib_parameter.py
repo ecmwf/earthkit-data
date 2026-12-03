@@ -247,3 +247,47 @@ def test_grib_parameter_wave_frequency_conversion(fl_type):
         assert isinstance(bounds_hz[0], float)
         assert math.isclose(bounds_hz[0], bounds[0], rel_tol=1e-9)
         assert math.isclose(bounds_hz[1], bounds[1], rel_tol=1e-9)
+
+
+@pytest.mark.parametrize("fl_type", FL_TYPES)
+def test_grib_parameter_lnsp_standard_name(fl_type):
+    # ecCodes has no cfName for lnsp (paramId 152), the standard name is a temporary exception, see
+    # GribParameterBuilder._build_dict
+    ds, _ = load_grib_data("ml_data.grib", fl_type, folder="data")
+
+    lnsp = [f for f in ds if f.parameter.variable() == "lnsp"]
+    assert len(lnsp) == 1
+    f = lnsp[0]
+    assert f.get("metadata.paramId") == 152
+    assert f.get("metadata.cfName") == "unknown"
+    assert f.parameter.standard_name() == "logarithm_of_surface_air_pressure"
+    assert f.get("parameter.standard_name") == "logarithm_of_surface_air_pressure"
+    # the other properties are unchanged
+    assert f.parameter.variable() == "lnsp"
+    assert f.parameter.long_name() == "Logarithm of surface pressure"
+    assert f.parameter.units() == "Numeric"
+
+    # a parameter with a cfName is unchanged
+    t = [f for f in ds if f.parameter.variable() == "t"]
+    assert len(t) == 35
+    assert {f.parameter.standard_name() for f in t} == {"air_temperature"}
+
+
+@pytest.mark.parametrize("fl_type", FL_FILE)
+def test_grib_parameter_lnsp_standard_name_only_param_id_152(fl_type):
+    ds, _ = load_grib_data("ml_data.grib", fl_type, folder="data")
+    lnsp = next(f for f in ds if f.parameter.variable() == "lnsp")
+
+    # same field with another paramId with a cfName
+    sp = lnsp.set({"metadata.paramId": 134})
+    assert sp.parameter.variable() == "sp"
+    assert sp.parameter.standard_name() == "surface_air_pressure"
+
+    # same field with another paramId without a cfName
+    other = lnsp.set({"metadata.paramId": 106})
+    assert other.parameter.variable() == "106"
+    assert other.parameter.standard_name() is None
+
+    # a parameter without a cfName
+    ds, _ = load_grib_data("test_single.grib", fl_type, folder="data")
+    assert ds[0].parameter.standard_name() is None

@@ -44,6 +44,14 @@ _HYBRID_ETA_ATTRS = {
 }
 
 
+def _to_xarray(ds_ek, levtype, **kwargs):
+    if levtype == "hybrid":
+        # hybrid levels with A/B and without a surface pressure variable
+        with pytest.warns(UserWarning, match="No variable with the standard_name 'surface_air_pressure'"):
+            return ds_ek.to_xarray(**kwargs)
+    return ds_ek.to_xarray(**kwargs)
+
+
 def _check_level_attrs(ds, level_dim, levtype):
     attrs = ds.coords[level_dim].attrs
     ref = _get_level_type_attr(level_dim, levtype)
@@ -54,8 +62,10 @@ def _check_level_attrs(ds, level_dim, levtype):
         # the file has A/B
         assert _HYBRID_ETA_ATTRS.items() <= ds.coords["eta"].attrs.items()
         assert ds.coords["eta"].dims == (level_dim,)
-        for v in ("ap", "b", "ps", "p0", "ap_bnds", "b_bnds", "eta_bnds"):
+        for v in ("ap", "b", "p0", "ap_bnds", "b_bnds", "eta_bnds"):
             assert v in ds.coords
+        # the file has no sp or lnsp: the ps term refers to a variable that is not in the dataset
+        assert "ps" not in ds.variables
         assert "level_bnds" not in ds.variables
     else:
         assert attrs == ref
@@ -344,7 +354,7 @@ def test_xr_level_dim(allow_holes, lazy_load, kwargs, dims):
 def test_xr_engine_level_attr_grib(allow_holes, lazy_load, fname, kwargs, dims, levtype):
     ds_ek = from_source("url", earthkit_remote_test_data_file(f"xr_engine/level/{fname}")).to_fieldlist()
 
-    ds = ds_ek.to_xarray(profile="grib", allow_holes=allow_holes, lazy_load=lazy_load, **kwargs)
+    ds = _to_xarray(ds_ek, levtype, profile="grib", allow_holes=allow_holes, lazy_load=lazy_load, **kwargs)
 
     compare_dims(ds, dims)
 
@@ -711,7 +721,7 @@ def test_xr_engine_level_attr_mars(fname, kwargs, dims, levtype):
 )
 def test_xr_engine_level_attr_earthkit(fname, kwargs, dims, levtype):
     ds_ek = from_source("url", earthkit_remote_test_data_file(f"xr_engine/level/{fname}")).to_fieldlist()
-    ds = ds_ek.to_xarray(profile="earthkit", allow_holes=False, lazy_load=True, **kwargs)
+    ds = _to_xarray(ds_ek, levtype, profile="earthkit", allow_holes=False, lazy_load=True, **kwargs)
 
     compare_dims(ds, dims)
 
