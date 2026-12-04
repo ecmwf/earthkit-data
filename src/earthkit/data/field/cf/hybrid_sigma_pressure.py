@@ -13,6 +13,7 @@ import logging
 from collections.abc import Iterable
 
 import numpy as np
+from earthkit.utils.array import array_namespace
 
 from .parametric_vertical import ParametricVerticalCoordinate, get_cf_attribute, register_parametric_vertical
 
@@ -648,9 +649,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         numpy.ndarray
             Array of shape ``(n,) + np.shape(ps)``, with the level axis first.
         """
-        ps = np.asarray(ps, dtype=np.float64)
-        extra = (1,) * ps.ndim
-        return self._ap.reshape((len(self),) + extra) + self._b.reshape((len(self),) + extra) * ps
+        xp = array_namespace(ps)
+        device = xp.device(ps)
+        extra = (None,) * ps.ndim
+        ap = xp.asarray(self._ap, dtype=ps.dtype, device=device)
+        b = xp.asarray(self._b, dtype=ps.dtype, device=device)
+        return ap[(...,) + extra] + b[(...,) + extra] * ps
 
     def half_level_pressure(self, ps):
         """Return the pressure on the half levels bounding each level, from the bounds.
@@ -672,10 +676,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         """
         if self._ap_bnds is None:
             raise ValueError("No bounds available")
-        ps = np.asarray(ps, dtype=np.float64)
-        extra = (1,) * ps.ndim
-        shape = (len(self), 2) + extra
-        return self._ap_bnds.reshape(shape) + self._b_bnds.reshape(shape) * ps
+        xp = array_namespace(ps)
+        device = xp.device(ps)
+        extra = (None,) * ps.ndim
+        ap_bnds = xp.asarray(self._ap_bnds, dtype=ps.dtype, device=device)
+        b_bnds = xp.asarray(self._b_bnds, dtype=ps.dtype, device=device)
+        return ap_bnds[(...,) + extra] + b_bnds[(...,) + extra] * ps
 
     # ------------------------------------------------------------------
     # xarray
