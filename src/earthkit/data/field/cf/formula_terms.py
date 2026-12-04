@@ -83,7 +83,7 @@ def format_formula_terms(terms, order=None):
     order: iterable of str, optional
         Fixes the order of the terms in the output. Terms not listed in ``order`` are
         appended in insertion order. Names in ``order`` that are not in ``terms`` are ignored.
-        By default the insertion order of ``terms`` is used.
+        By default, the insertion order of ``terms`` is used.
 
     Returns
     -------

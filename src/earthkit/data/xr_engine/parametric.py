@@ -325,10 +325,9 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
 
         if kind is None:
             warnings.warn(
-                f"No variable with the standard_name {_SP_STANDARD_NAME!r} or {_LNSP_STANDARD_NAME!r} and the "
-                f"dimensions of the hybrid level variables without {name!r} and the level type dimension was "
-                f"found for the hybrid level dimension {name!r}. The 'ps' term of the formula_terms of the "
-                f"parametric vertical coordinate refers to the missing variable {ps_name!r}.",
+                f"No variable with the standard_name {_SP_STANDARD_NAME!r} or {_LNSP_STANDARD_NAME!r}. "
+                f"The 'ps' term of the formula_terms of the parametric vertical coordinate associated to the "
+                f"dimension {name!r} refers to the missing variable {ps_name!r}.",
                 UserWarning,
                 stacklevel=2,
             )
