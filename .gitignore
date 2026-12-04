@@ -378,3 +378,5 @@ _dev
 test.db
 
 *.idx
+
+.opencode
