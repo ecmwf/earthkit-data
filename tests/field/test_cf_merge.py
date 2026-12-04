@@ -24,7 +24,6 @@ CLS = AtmosphereHybridSigmaPressureCoordinate
 
 A = np.array([0.0, 5000.0, 4000.0, 1000.0, 0.0])
 B = np.array([0.0, 0.0, 0.2, 0.7, 1.0])
-PS_DIMS = {"lat": 2, "lon": 3}
 
 STD_NAMES = {"ap", "b", "p0", "ap_bnds", "b_bnds", "eta", "eta_bnds"}
 
@@ -35,13 +34,16 @@ LEVEL_ATTRS = {
     "positive": "down",
 }
 
+PS_ATTRS = {"standard_name": "surface_air_pressure", "units": "Pa", "long_name": "surface air pressure"}
+
 
 @pytest.fixture
 def model():
     return CLS.from_half_levels(A, B)
 
 
-def _target(levels=(1, 2, 3, 4), level_dim="level"):
+def _target(levels=(1, 2, 3, 4), level_dim="level", ps="ps"):
+    """Return a dataset with the data variable ``t`` and, when ``ps`` is not None, the surface pressure coordinate."""
     levels = list(levels)
     shape = (len(levels), 2, 3)
     t = xr.DataArray(
@@ -50,7 +52,10 @@ def _target(levels=(1, 2, 3, 4), level_dim="level"):
         coords={level_dim: np.array(levels, dtype=np.int64), "lat": [10.0, 20.0], "lon": [0.0, 1.0, 2.0]},
         attrs={"units": "K"},
     )
-    return xr.Dataset({"t": t})
+    ds = xr.Dataset({"t": t})
+    if ps is not None:
+        ds = ds.assign_coords({ps: (("lat", "lon"), np.full((2, 3), 1e5), PS_ATTRS)})
+    return ds
 
 
 def _check_model(ds, model, coord_name="eta"):
@@ -67,11 +72,11 @@ def _check_model(ds, model, coord_name="eta"):
 
 def test_cf_merge_no_clash(model):
     target = _target()
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
-    assert set(ds.variables) == set(target.variables) | STD_NAMES | {"ps"}
+    assert set(ds.variables) == set(target.variables) | STD_NAMES
     assert list(ds.data_vars) == ["t"]
-    assert set(ds.coords) == set(target.coords) | STD_NAMES | {"ps"}
+    assert set(ds.coords) == set(target.coords) | STD_NAMES
 
     # the level dimension coordinate only gets the model level number attributes
     assert ds["level"].attrs == LEVEL_ATTRS
@@ -97,9 +102,9 @@ def test_cf_merge_no_clash(model):
     assert ds["eta_bnds"].dims == ("level", "bnds")
     np.testing.assert_array_equal(ds["eta_bnds"].values, model.ap_bnds / 101325.0 + model.b_bnds)
     assert ds["p0"].dims == ()
-    assert ds["ps"].dims == ("lat", "lon")
-    assert np.isnan(ds["ps"].values).all()
-    assert ds["ps"].attrs["standard_name"] == "surface_air_pressure"
+
+    # the surface pressure is only referred to, it is not changed
+    assert ds["ps"].variable.identical(target["ps"].variable)
 
     # the data is not changed
     assert ds["t"].variable.identical(target["t"].variable)
@@ -112,7 +117,7 @@ def test_cf_merge_target_not_modified(model):
     target["level"].attrs["foo"] = "bar"
     ref = target.copy(deep=True)
 
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
     assert target.identical(ref)
     assert "standard_name" not in target["level"].attrs
@@ -124,29 +129,36 @@ def test_cf_merge_target_not_modified(model):
 
 
 def test_cf_merge_ps_by_name_only(model):
-    ds = add_parametric_vertical(_target(), model, "level")
+    # the surface pressure is never added, it is only referred to by name
+    ds = add_parametric_vertical(_target(ps=None), model, "level")
     assert "ps" not in ds.variables
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
 
     # an existing ps is simply referred to
     target = _target()
-    target = target.assign_coords(ps=(("lat", "lon"), np.full((2, 3), 1e5)))
     ds = add_parametric_vertical(target, model, "level")
     assert ds["ps"].variable.identical(target["ps"].variable)
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
 
+    # another ps name
+    m = CLS.from_half_levels(A, B, ps_name="sp")
+    target = _target(ps="sp")
+    ds = add_parametric_vertical(target, m, "level")
+    assert ds["sp"].variable.identical(target["sp"].variable)
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
+
     # no ps name
     m = CLS.from_half_levels(A, B, ps_name=None)
-    ds = add_parametric_vertical(_target(), m, "level")
+    ds = add_parametric_vertical(_target(ps=None), m, "level")
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
-    with pytest.raises(ValueError):
-        add_parametric_vertical(_target(), m, "level", ps_dims=PS_DIMS)
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
 
 
 def test_cf_merge_clash_different_content(model):
     target = _target()
     target = target.assign_coords(ap=("level", np.arange(4.0)), ap_bnds=("lat", [1.0, 2.0]))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
     # the clashing variables are not touched
     assert ds["ap"].variable.identical(target["ap"].variable)
@@ -172,7 +184,7 @@ def test_cf_merge_clash_eta(model):
     target = target.assign_coords(
         eta=("lat", [1.0, 2.0], {"long_name": "something else"}), eta_bnds=("lon", [1.0, 2.0, 3.0])
     )
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
     assert ds["eta"].variable.identical(target["eta"].variable)
     assert ds["eta_bnds"].variable.identical(target["eta_bnds"].variable)
@@ -228,19 +240,20 @@ def test_cf_merge_clash_second_model(model):
 
 
 def test_cf_merge_clash_with_dim_and_chain(model):
-    # a dim named ps_1 and a variable named ps: both are taken
+    # a dim named ap_1 and a variable named ap: both are taken
     target = _target()
-    target["x"] = (("ps_1",), np.zeros(2))
-    target = target.assign_coords(ps=("lat", [1.0, 2.0]))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert ds["ps_2"].dims == ("lat", "lon")
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps_2 p0: p0"
+    target["x"] = (("ap_1",), np.zeros(2))
+    target = target.assign_coords(ap=("lat", [1.0, 2.0]))
+    ds = add_parametric_vertical(target, model, "level")
+    assert ds["ap_2"].dims == ("level",)
+    np.testing.assert_array_equal(ds["ap_2"].values, model.ap)
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap_2 b: b ps: ps p0: p0"
 
-    # ps and ps_1 variables of different content
+    # ap and ap_1 variables of different content
     target = _target()
-    target = target.assign_coords(ps=("lat", [1.0, 2.0]), ps_1=("lon", [1.0, 2.0, 3.0]))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps_2 p0: p0"
+    target = target.assign_coords(ap=("lat", [1.0, 2.0]), ap_1=("lon", [1.0, 2.0, 3.0]))
+    ds = add_parametric_vertical(target, model, "level")
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap_2 b: b ps: ps p0: p0"
 
 
 def test_cf_merge_clash_identical_content(model):
@@ -248,78 +261,38 @@ def test_cf_merge_clash_identical_content(model):
     target = _target()
     target = target.assign_coords(ap=enc["ap"].variable, b=enc["b"].variable, p0=enc["p0"].variable)
 
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
     # reused, no copies
     assert not [n for n in ds.variables if n.endswith("_1")]
     assert ds["ap"].variable.identical(target["ap"].variable)
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
     assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: ps p0: p0"
-    assert set(ds.variables) == set(target.variables) | {"ap_bnds", "b_bnds", "eta", "eta_bnds", "ps"}
+    assert set(ds.variables) == set(target.variables) | {"ap_bnds", "b_bnds", "eta", "eta_bnds"}
     _check_model(ds, model)
 
     # the same name and values but different attrs is not identical
     target2 = _target().assign_coords(ap=("level", model.ap, {"units": "hPa"}))
-    ds = add_parametric_vertical(target2, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target2, model, "level")
     assert "ap_1" in ds.variables
     assert ds["eta"].attrs["formula_terms"] == "ap: ap_1 b: b ps: ps p0: p0"
 
 
-def test_cf_merge_twice(model):
-    first = add_parametric_vertical(_target(), model, "level", ps_dims=PS_DIMS)
-    second = add_parametric_vertical(first, model, "level", ps_dims=PS_DIMS)
+@pytest.mark.parametrize("ps", ["ps", None])
+def test_cf_merge_twice(model, ps):
+    first = add_parametric_vertical(_target(ps=ps), model, "level")
+    second = add_parametric_vertical(first, model, "level")
 
     assert set(second.variables) == set(first.variables)
     assert second.identical(first)
     assert not [n for n in second.variables if n.endswith("_1")]
-
-    # also without ps_dims
-    first = add_parametric_vertical(_target(), model, "level")
-    assert add_parametric_vertical(first, model, "level").identical(first)
-
-
-def test_cf_merge_ps_placeholder(model):
-    # reused when identical
-    ps = model.encode(ps_dims=PS_DIMS)["ps"].variable
-    target = _target().assign_coords(ps=ps)
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert "ps_1" not in ds.variables
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
-    assert ds["eta_bnds"].attrs["formula_terms"].endswith("ps: ps p0: p0")
-
-    # an identical one that is a data variable is also reused (and stays a data variable)
-    target = _target()
-    target["ps"] = ps
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert "ps_1" not in ds.variables
-    assert list(ds.data_vars) == ["t", "ps"]
-
-    # renamed when a different ps exists
-    target = _target().assign_coords(ps=(("lat", "lon"), np.full((2, 3), 101325.0), ps.attrs))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert ds["ps"].variable.identical(target["ps"].variable)
-    assert np.isnan(ds["ps_1"].values).all()
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps_1 p0: p0"
-    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: ps_1 p0: p0"
-
-    # the same data with different attributes is not identical
-    target = _target().assign_coords(ps=(("lat", "lon"), np.full((2, 3), np.nan)))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
-    assert "ps_1" in ds.variables
-
-
-def test_cf_merge_ps_placeholder_memory(model):
-    enc = model.encode(ps_dims={"lat": 5000, "lon": 5000})
-    # a view of a single value
-    assert enc["ps"].values.strides == (0, 0)
-    assert enc["ps"].dtype == np.float64
 
 
 def test_cf_merge_bnds_dim(model):
     # a dim of a different size is taken
     target = _target()
     target["x"] = (("bnds",), np.zeros(3))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
     assert ds["ap_bnds"].dims == ("level", "bnds_1")
     assert ds["eta_bnds"].dims == ("level", "bnds_1")
     assert ds.sizes["bnds"] == 3
@@ -350,7 +323,7 @@ def test_cf_merge_bnds_dim(model):
 
 def test_cf_merge_level_dim_ap(model):
     target = _target(level_dim="ap")
-    ds = add_parametric_vertical(target, model, "ap", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "ap")
 
     assert ds["t"].variable.identical(target["t"].variable)
     assert ds["ap"].dims == ("ap",)
@@ -368,7 +341,7 @@ def test_cf_merge_level_dim_ap(model):
 def test_cf_merge_level_dim_b_and_p0(model):
     for name in ("b", "p0"):
         target = _target(level_dim=name)
-        ds = add_parametric_vertical(target, model, name, ps_dims=PS_DIMS)
+        ds = add_parametric_vertical(target, model, name)
         assert f"{name}_1" in ds.variables
         assert ds[name].dims == (name,)
         assert ds[name].attrs == LEVEL_ATTRS
@@ -379,7 +352,7 @@ def test_cf_merge_level_dim_b_and_p0(model):
 def test_cf_merge_level_dim_eta(model):
     # the level dim is never used for another variable
     target = _target(level_dim="eta")
-    ds = add_parametric_vertical(target, model, "eta", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "eta")
 
     assert ds["eta"].dims == ("eta",)
     np.testing.assert_array_equal(ds["eta"].values, [1, 2, 3, 4])
@@ -391,25 +364,21 @@ def test_cf_merge_level_dim_eta(model):
 
 
 def test_cf_merge_level_dim_ps(model):
-    target = _target(level_dim="ps")
-    ds = add_parametric_vertical(target, model, "ps", ps_dims=PS_DIMS)
-
-    assert ds["ps"].dims == ("ps",)
-    assert ds["ps"].attrs == LEVEL_ATTRS
-    assert ds["ps_1"].dims == ("lat", "lon")
-    assert np.isnan(ds["ps_1"].values).all()
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps_1 p0: p0"
-    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: ps_1 p0: p0"
-    _check_model(ds, model)
-
     # ps is only referred to by name but it is the level dim
+    target = _target(level_dim="ps", ps=None)
     with pytest.raises(ValueError):
         add_parametric_vertical(target, model, "ps")
 
     # not a problem for another ps name
     m = CLS.from_half_levels(A, B, ps_name="sp")
+    target = _target(level_dim="ps", ps="sp")
     ds = add_parametric_vertical(target, m, "ps")
+    assert ds["ps"].dims == ("ps",)
+    assert ds["ps"].attrs == LEVEL_ATTRS
+    assert ds["sp"].variable.identical(target["sp"].variable)
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
+    _check_model(ds, m)
 
 
 def test_cf_merge_level_dim_bnds(model):
@@ -417,7 +386,7 @@ def test_cf_merge_level_dim_bnds(model):
     assert len(m) == 2
     target = _target(levels=(1, 2), level_dim="bnds")
 
-    ds = add_parametric_vertical(target, m, "bnds", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, m, "bnds")
 
     assert ds.sizes["bnds"] == 2
     assert ds.sizes["bnds_1"] == 2
@@ -446,7 +415,7 @@ def test_cf_merge_level_dim_bnds(model):
 
 def test_cf_merge_level_order_descending(model):
     target = _target(levels=(4, 3, 2, 1))
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
 
     np.testing.assert_array_equal(ds["level"].values, [4, 3, 2, 1])
     np.testing.assert_array_equal(ds["ap"].values, model.ap[::-1])
@@ -476,7 +445,7 @@ def test_cf_merge_level_order_descending(model):
 def test_cf_merge_level_mismatch(model):
     for levels in ([1, 2, 3], [1, 2, 3, 4, 5], [1, 2, 3, 5], [0, 1, 2, 3]):
         with pytest.raises(ValueError, match="level"):
-            add_parametric_vertical(_target(levels=levels), model, "level", ps_dims=PS_DIMS)
+            add_parametric_vertical(_target(levels=levels), model, "level")
 
     # missing level coordinate
     with pytest.raises(ValueError):
@@ -497,29 +466,29 @@ def test_cf_merge_level_mismatch(model):
         merge_parametric_vertical(_target(), enc, "level", coord_name="level")
 
     # a dimension of the encoded variables is not in the target
-    with pytest.raises(ValueError):
-        add_parametric_vertical(_target(), model, "level", ps_dims={"lat": 2, "foo": 3})
-    with pytest.raises(ValueError):
-        add_parametric_vertical(_target(), model, "level", ps_dims={"lat": 4, "lon": 3})
+    enc = model.encode().assign(x=(("lat", "foo"), np.zeros((2, 3))))
+    with pytest.raises(ValueError, match="foo"):
+        merge_parametric_vertical(_target(), enc, "level")
+    enc = model.encode().assign(x=(("lat", "lon"), np.zeros((4, 3))))
+    with pytest.raises(ValueError, match="size"):
+        merge_parametric_vertical(_target(), enc, "level")
 
 
 def test_cf_merge_data_vars_unchanged(model):
     target = _target()
-    ds = add_parametric_vertical(target, model, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, "level")
     assert list(ds.data_vars) == list(target.data_vars)
+    assert set(ds.coords) == set(target.coords) | STD_NAMES
 
-    enc = model.encode(ps_dims=PS_DIMS)
+    enc = model.encode()
     ds = merge_parametric_vertical(target, enc, "level")
     assert list(ds.data_vars) == ["t"]
-
-    ds = merge_parametric_vertical(target, enc, "level", as_coords=False)
-    assert set(ds.data_vars) == {"t", "ap", "b", "p0", "ps", "ap_bnds", "b_bnds", "eta", "eta_bnds"}
-    assert set(ds.coords) == {"level", "lat", "lon"}
+    assert set(ds.coords) == set(target.coords) | STD_NAMES
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
 
 
 def test_cf_merge_preferred_names(model):
-    enc = model.encode(ps_dims=PS_DIMS)
+    enc = model.encode()
     target = _target()
     ds = merge_parametric_vertical(
         target,
@@ -570,7 +539,7 @@ def test_cf_merge_coord_name(model):
 @pytest.mark.parametrize("p0", [101325.0, 100000.0, 80000.0])
 def test_cf_merge_p0(p0):
     m = CLS.from_half_levels(A, B, p0=p0)
-    ds = add_parametric_vertical(_target(), m, "level", ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(_target(), m, "level")
 
     assert ds["p0"].values == p0
     np.testing.assert_array_equal(ds["eta"].values, m.ap / p0 + m.b)
@@ -578,26 +547,33 @@ def test_cf_merge_p0(p0):
     _check_model(ds, m)
 
 
-def test_cf_merge_no_bounds(model):
-    ds = add_parametric_vertical(_target(), model, "level", bounds=False, ps_dims=PS_DIMS)
-    assert set(ds.variables) == set(_target().variables) | {"ap", "b", "p0", "ps", "eta"}
+def test_cf_merge_model_without_bounds(model):
+    # no bounds are added when the model has none
+    m = CLS(model.ap, model.b, levels=model.levels)
+    assert m.ap_bnds is None
+    ds = add_parametric_vertical(_target(), m, "level")
+    assert set(ds.variables) == set(_target().variables) | {"ap", "b", "p0", "eta"}
     assert "bounds" not in ds["eta"].attrs
     assert "bnds" not in ds.dims
     d = decode_parametric_vertical(ds, "eta")
     assert d.ap_bnds is None
+    np.testing.assert_array_equal(d.ap, model.ap)
     np.testing.assert_array_equal(d.levels, model.levels)
 
 
 @pytest.mark.parametrize("level_dim", ["level", "ap", "ps", "bnds"])
 @pytest.mark.parametrize("descending", [False, True])
 @pytest.mark.parametrize("with_clash", [False, True])
-def test_cf_merge_netcdf_roundtrip(model, level_dim, descending, with_clash, tmp_path):
+def test_cf_merge_netcdf_roundtrip(level_dim, descending, with_clash, tmp_path):
     levels = (4, 3, 2, 1) if descending else (1, 2, 3, 4)
-    target = _target(levels, level_dim=level_dim)
+    # the surface pressure cannot have the name of the level dimension
+    ps_name = "sp" if level_dim == "ps" else "ps"
+    model = CLS.from_half_levels(A, B, ps_name=ps_name)
+    target = _target(levels, level_dim=level_dim, ps=ps_name)
     if with_clash:
         target = target.assign_coords(b=("lat", [1.0, 2.0]), ap_bnds=("lon", [1.0, 2.0, 3.0]))
 
-    ds = add_parametric_vertical(target, model, level_dim, ps_dims=PS_DIMS)
+    ds = add_parametric_vertical(target, model, level_dim)
 
     path = tmp_path / "merged.nc"
     ds.to_netcdf(path)
@@ -615,10 +591,10 @@ def test_cf_merge_netcdf_roundtrip(model, level_dim, descending, with_clash, tmp
         np.testing.assert_array_equal(d.levels, model.levels[order])
         assert d.p0 == model.p0
         assert d.positive == "down"
-        assert d.ps_name in ds1.variables or d.ps_name is None
+        assert d.ps_name == ps_name
         ps = ds1[d.ps_name]
         assert ps.dims == ("lat", "lon")
-        assert np.isnan(ps.values).all()
+        np.testing.assert_array_equal(ps.values, target[ps_name].values)
 
         # automatic search of the coordinate
         d2 = decode_parametric_vertical(ds1)

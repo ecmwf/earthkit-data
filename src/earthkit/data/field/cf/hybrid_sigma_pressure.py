@@ -10,10 +10,8 @@
 """In-memory model of the CF ``atmosphere_hybrid_sigma_pressure_coordinate``."""
 
 import logging
-from collections.abc import Iterable
 
 import numpy as np
-from earthkit.utils.array import array_namespace
 
 from .parametric_vertical import ParametricVerticalCoordinate, get_cf_attribute, register_parametric_vertical
 
@@ -68,7 +66,7 @@ def _as_positive(value, what="positive"):
     raise ValueError(f"{what} must be 'down' or 'up', got {value!r}")
 
 
-# absolute tolerances of the surface / zero pressure top checks of the completeness rule
+# absolute tolerances of the surface / model top checks of the completeness rule
 _B_TOLERANCE = 1e-9
 _AP_TOLERANCE = 1e-6  # Pa
 
@@ -77,13 +75,6 @@ _DEFAULT_OUTPUT_P0 = 101325.0
 
 # standard surface pressure (Pa) used to order the two vertices of the bounds cells in from_xarray()
 _VERTEX_ORDER_PS = 101325.0
-
-
-def _is_hybrid_level_type(level_type):
-    from earthkit.data.field.component.level_type import LevelTypes
-
-    hybrid = LevelTypes.HYBRID.value
-    return level_type is hybrid or level_type == hybrid or level_type == hybrid.name
 
 
 @register_parametric_vertical
@@ -109,15 +100,23 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
     known level numbers.
 
     **Completeness rule.** The half level coefficients of the whole model are only rebuilt
-    (:meth:`can_rebuild_half_levels`, :meth:`to_level_parameters`, :meth:`to_vertical`) when the
-    object proves that it holds the whole model: the bounds are available and contiguous in level
-    order, the half level at the surface end (given by ``positive``: the last for "down") is the
+    (:meth:`to_level_parameters`) when the object proves that it holds the whole model: the bounds are
+    available and contiguous in level order (:func:`numpy.allclose` with ``rtol=1e-12`` and ``atol=0``),
+    the half level at the surface end (given by ``positive``: the last for "down") is the
     surface (``b == 1`` within 1e-9 and ``ap == 0`` within 1e-6 Pa) and either the levels are known
     and are exactly ``1..n`` or (provisional numbering) the half level at the other end is a
-    zero-pressure model top (``ap == 0`` and ``b == 0``, same tolerances). A contiguous subset (e.g.
-    a prefix or a suffix of the model) is therefore not rebuilt. As the earthkit hybrid level type is
-    positive down and the GRIB ``pv`` array is ordered from the top, ``positive="up"`` is never rebuilt.
-    :meth:`level_numbers` uses the same evidence for unknown levels.
+    model top: ``b == 0`` within 1e-9 and ``ap >= 0``. The top is not required to be at zero pressure,
+    because it is not in every model (e.g. ``ap`` is 50 Pa at the top of the CMIP model CanESM5). A
+    contiguous subset (e.g. a prefix or a suffix of the model) is therefore not rebuilt, except for the
+    case of the accepted risk below. As the earthkit hybrid level type is positive down and the GRIB
+    ``pv`` array is ordered from the top, ``positive="up"`` is never rebuilt. :meth:`level_numbers` uses
+    the same evidence for unknown levels.
+
+    **Accepted risk.** When the level numbers are unknown, a subset that holds the lowest levels of a
+    model whose upper half levels have ``b == 0`` is taken for the whole model and numbered
+    ``1..n``. For example in ERA5 L137 ``B`` is 0 on the half levels 0..53, so levels 30..137 without
+    level numbers are numbered 1..108, while levels 100..137 or 136..137 are not. Pass the level
+    numbers (``levels``) to avoid this.
 
     Parameters
     ----------
@@ -132,9 +131,9 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
     levels: array-like of int, optional
         Model level numbers (1-based) of the levels, shape ``(n,)``. Duplicates are not allowed.
     p0: float
-        Reference pressure (Pa) used to compute the dimensionless coordinate values. 0 means that it
-        is unknown (e.g. decoded from the ``a`` form without ``p0``); the dimensionless values then
-        require an explicit positive ``p0``.
+        Reference pressure (Pa) used to compute the dimensionless coordinate values written by
+        :meth:`encode`. 0 means that it is unknown (e.g. decoded from the ``a`` form without ``p0``);
+        :meth:`encode` then raises ValueError, as it requires a positive ``p0``.
     ps_name: str or None
         Name of the surface pressure variable. None means it is not known (e.g. a dataset
         without a ``ps`` formula term).
@@ -241,11 +240,6 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         """Str or None: Name of the surface pressure variable."""
         return self._ps_name
 
-    @property
-    def number_of_levels(self):
-        """int: Number of levels ``n`` held by the object (not the number of model levels)."""
-        return self._ap.shape[0]
-
     def __len__(self):
         return self._ap.shape[0]
 
@@ -282,7 +276,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             Passed to the constructor (``p0``, ``ps_name``). Unlike the constructor, whose default ``p0`` is
             100000 Pa (the CMIP convention also used when a decoded dataset has no ``p0`` term), the default
             ``p0`` here is 101325 Pa, the standard atmosphere surface pressure used by the earthkit
-            output. It also applies to :meth:`from_level_parameters` and :meth:`from_verticals`.
+            output.
 
         Returns
         -------
@@ -327,106 +321,6 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             **kwargs,
         )
 
-    @classmethod
-    def from_level_parameters(cls, params, levels=None, positive="down", **kwargs):
-        """Create the object from hybrid level parameters.
-
-        Parameters
-        ----------
-        params: LevelParameters
-            Any level parameters object with hybrid level type (e.g. :class:`HybridLevelParameters`).
-        levels: array-like of int, optional
-            See :meth:`from_half_levels`.
-        positive: str
-            See :meth:`from_half_levels`.
-        **kwargs
-            Passed to the constructor.
-
-        Raises
-        ------
-        ValueError
-            If ``params`` is not a hybrid level parameters object.
-        """
-        level_type = params.level_type() if hasattr(params, "level_type") else None
-        if not _is_hybrid_level_type(level_type) or not hasattr(params, "coefficients"):
-            raise ValueError(f"Cannot create {cls.__name__} from {params!r}: not hybrid level parameters")
-
-        coeffs = params.coefficients()
-        if coeffs is None or len(coeffs) != 2:
-            raise ValueError(f"Cannot create {cls.__name__} from {params!r}: A and B coefficients are required")
-
-        A, B = coeffs
-        return cls.from_half_levels(A, B, levels=levels, positive=positive, **kwargs)
-
-    @classmethod
-    def from_verticals(cls, verticals, **kwargs):
-        """Create the object from the vertical components of fields.
-
-        Parameters
-        ----------
-        verticals: Vertical or iterable of Vertical
-            ``Field.vertical`` components. Each must be a hybrid vertical with coefficients (a
-            :class:`ParametricVertical`). All of them must have identical ``A`` and ``B`` and the
-            same ``positive()`` (None is taken as "down").
-        **kwargs
-            Passed to the constructor. ``positive`` is taken from the verticals; a ``positive``
-            keyword that differs from it is an error.
-
-        Returns
-        -------
-        AtmosphereHybridSigmaPressureCoordinate
-            Same as :meth:`from_half_levels` with the unique levels of ``verticals`` in
-            first-seen order and the ``positive`` of the verticals.
-
-        Raises
-        ------
-        ValueError
-            If ``verticals`` is empty, a vertical is not hybrid or has no coefficients, the
-            coefficients or the ``positive`` directions differ.
-        """
-        if hasattr(verticals, "level_type") and hasattr(verticals, "coefficients"):
-            verticals = [verticals]
-        elif not isinstance(verticals, Iterable):
-            raise ValueError(f"Expected a vertical or an iterable of verticals, got {type(verticals)}")
-
-        A = B = None
-        positive = None
-        levels = {}
-        for v in verticals:
-            level_type = v.level_type()
-            if not _is_hybrid_level_type(level_type):
-                raise ValueError(f"Vertical with level type {level_type!r} is not hybrid")
-
-            v_positive = v.positive()
-            v_positive = "down" if v_positive is None else _as_positive(v_positive, "The positive of a vertical")
-            if positive is None:
-                positive = v_positive
-            elif positive != v_positive:
-                raise ValueError(f"Verticals have different positive directions: {positive!r} and {v_positive!r}")
-
-            coeffs = v.coefficients()
-            if coeffs is None:
-                raise ValueError("Vertical has no hybrid coefficients")
-
-            vA, vB = (np.asarray(x, dtype=np.float64) for x in coeffs)
-            if A is None:
-                A, B = vA, vB
-            elif not (np.array_equal(A, vA) and np.array_equal(B, vB)):
-                raise ValueError("Verticals have different hybrid coefficients")
-
-            level = v.level()
-            if level is None:
-                raise ValueError("Hybrid vertical has no level")
-            levels[level] = None
-
-        if A is None:
-            raise ValueError("No verticals specified")
-
-        if "positive" in kwargs and _as_positive(kwargs.pop("positive")) != positive:
-            raise ValueError(f"The positive keyword differs from the positive of the verticals ({positive!r})")
-
-        return cls.from_half_levels(A, B, levels=list(levels), positive=positive, **kwargs)
-
     # ------------------------------------------------------------------
     # conversion to earthkit objects
     # ------------------------------------------------------------------
@@ -463,7 +357,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         return result[0], result[1]
 
     def _check_ends(self, A, B, top):
-        """Check that the half level at the surface end is the surface and, if ``top``, the other end is a zero top."""
+        """Check that the half level at the surface end is the surface and, if ``top``, the other end is a model top.
+
+        The surface has ``ap == 0`` and ``b == 1``. A model top has ``b == 0`` and any ``ap >= 0``: the top
+        of a hybrid model is not always at zero pressure (e.g. 50 Pa in the CMIP model CanESM5).
+        """
         surface, other = (-1, 0) if self._positive == "down" else (0, -1)
 
         if not (abs(B[surface] - 1.0) <= _B_TOLERANCE and abs(A[surface]) <= _AP_TOLERANCE):
@@ -473,10 +371,10 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                 f"ap={A[surface]}, b={B[surface]}. The levels may be a subset of the model"
             )
 
-        if top and not (abs(A[other]) <= _AP_TOLERANCE and abs(B[other]) <= _B_TOLERANCE):
+        if top and not (abs(B[other]) <= _B_TOLERANCE and A[other] >= -_AP_TOLERANCE):
             raise ValueError(
                 "Cannot rebuild half level coefficients: the level numbers are unknown and the half level at "
-                f"the other end (index {other}) is not a zero pressure model top (ap=0, b=0): "
+                f"the other end (index {other}) is not a model top (b=0, ap>=0): "
                 f"ap={A[other]}, b={B[other]}. The levels may be a subset of the model"
             )
 
@@ -484,7 +382,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         """Return the half level ``(A, B)`` if the provisional numbering is supported, else raise ValueError.
 
         The evidence is: provisional numbering available, contiguous bounds, surface at the end given by
-        ``positive`` and a zero pressure top at the other end.
+        ``positive`` and a model top (``b == 0``, any ``ap >= 0``) at the other end.
         """
         if self._provisional is None:
             raise ValueError("Cannot rebuild half level coefficients: the level numbers are unknown")
@@ -515,22 +413,6 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         return self._unknown_levels_evidence()
 
-    def can_rebuild_half_levels(self):
-        """Return True if the half level ``A`` and ``B`` coefficients of the whole model can be rebuilt.
-
-        The conservative completeness rule of the class applies: ``positive`` must be "down", the bounds
-        must be available and contiguous in level order, the last half level must be the surface
-        (``b == 1`` within 1e-9, ``ap == 0`` within 1e-6 Pa) and either the levels are known and are
-        exactly ``1..n`` or (unknown levels in provisional numbering) the first half level is a zero
-        pressure model top (``ap == 0`` and ``b == 0``, same tolerances). The contiguity comparison is
-        :func:`numpy.allclose` with ``rtol=1e-12`` and ``atol=0``.
-        """
-        try:
-            self._half_levels()
-        except ValueError:
-            return False
-        return True
-
     def level_numbers(self):
         """Return the model level numbers of the levels, aligned with the array order of the object.
 
@@ -540,9 +422,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             The known :attr:`levels` if they are known. Otherwise the provisional numbering
             (``1..n`` by ascending coordinate value when decoded with :meth:`from_xarray`) when the
             completeness evidence for unknown levels holds (contiguous bounds in level order, the surface at
-            the end given by ``positive`` and a zero pressure model top at the other end), else None. This
-            does not depend on whether the half level coefficients may be rebuilt: a complete
-            positive-up model has level numbers although :meth:`to_level_parameters` raises.
+            the end given by ``positive`` and a model top, i.e. ``b == 0`` with any ``ap >= 0``, at the other
+            end), else None. This does not depend on whether the half level coefficients may be rebuilt: a
+            complete positive-up model has level numbers although :meth:`to_level_parameters` raises.
+
+            Without level numbers a subset of a model whose upper half levels have ``b == 0`` cannot be told
+            apart from the whole model, see the completeness rule of the class.
         """
         if self._levels is not None:
             return self._levels
@@ -558,40 +443,13 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         Raises
         ------
         ValueError
-            If the half level coefficients cannot be rebuilt, see :meth:`can_rebuild_half_levels` for the
-            rule. The message tells which condition failed.
+            If the half level coefficients cannot be rebuilt, see the completeness rule of the class.
+            The message tells which condition failed.
         """
         from earthkit.data.field.component.level_parameters import HybridLevelParameters
 
         A, B = self._half_levels()
         return HybridLevelParameters(A, B)
-
-    def to_vertical(self, level):
-        """Return the :class:`ParametricVertical` of a model level.
-
-        Parameters
-        ----------
-        level: int
-            Model level number. Must be one of the :meth:`level_numbers` of the object.
-
-        Raises
-        ------
-        ValueError
-            If ``level`` is not one of the levels or the half level coefficients cannot be rebuilt.
-        """
-        from earthkit.data.field.component.vertical import create_vertical
-
-        A, B = self._half_levels()
-
-        valid = self.level_numbers()
-        try:
-            ok = level == int(level) and int(level) in valid
-        except (TypeError, ValueError):
-            ok = False
-        if not ok:
-            raise ValueError(f"level={level!r} is not one of the levels {valid.tolist()}")
-
-        return create_vertical({"level": int(level), "level_type": "hybrid", "coefficients": (A, B)})
 
     # ------------------------------------------------------------------
     # computation
@@ -607,87 +465,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             raise ValueError(f"p0={p0!r} is not a positive reference pressure, specify an explicit positive p0")
         return float(p0)
 
-    def dimensionless_values(self, p0=None):
-        """Return the dimensionless coordinate values ``ap / p0 + b``, shape ``(n,)``.
-
-        Parameters
-        ----------
-        p0: float, optional
-            Reference pressure (Pa). Default: :attr:`p0`.
-
-        Raises
-        ------
-        ValueError
-            If ``p0`` is not positive.
-        """
-        p0 = self._p0_value(p0)
-        return self._ap / p0 + self._b
-
-    def dimensionless_bounds(self, p0=None):
-        """Return the bounds of the dimensionless coordinate values, shape ``(n, 2)``.
-
-        Raises
-        ------
-        ValueError
-            If ``p0`` is not positive or there are no bounds.
-        """
-        if self._ap_bnds is None:
-            raise ValueError("No bounds available")
-        p0 = self._p0_value(p0)
-        return self._ap_bnds / p0 + self._b_bnds
-
-    def pressure(self, ps):
-        """Return the full level pressure ``ap + b * ps`` (Pa).
-
-        Parameters
-        ----------
-        ps: float or array-like
-            Surface pressure (Pa).
-
-        Returns
-        -------
-        numpy.ndarray
-            Array of shape ``(n,) + np.shape(ps)``, with the level axis first.
-        """
-        xp = array_namespace(ps)
-        device = xp.device(ps)
-        extra = (None,) * ps.ndim
-        ap = xp.asarray(self._ap, dtype=ps.dtype, device=device)
-        b = xp.asarray(self._b, dtype=ps.dtype, device=device)
-        return ap[(...,) + extra] + b[(...,) + extra] * ps
-
-    def half_level_pressure(self, ps):
-        """Return the pressure on the half levels bounding each level, from the bounds.
-
-        Parameters
-        ----------
-        ps: float or array-like
-            Surface pressure (Pa).
-
-        Returns
-        -------
-        numpy.ndarray
-            Array of shape ``(n, 2) + np.shape(ps)``.
-
-        Raises
-        ------
-        ValueError
-            If there are no bounds.
-        """
-        if self._ap_bnds is None:
-            raise ValueError("No bounds available")
-        xp = array_namespace(ps)
-        device = xp.device(ps)
-        extra = (None,) * ps.ndim
-        ap_bnds = xp.asarray(self._ap_bnds, dtype=ps.dtype, device=device)
-        b_bnds = xp.asarray(self._b_bnds, dtype=ps.dtype, device=device)
-        return ap_bnds[(...,) + extra] + b_bnds[(...,) + extra] * ps
-
     # ------------------------------------------------------------------
     # xarray
     # ------------------------------------------------------------------
 
-    def encode(self, *, level_dim="level", bounds=True, names=None, ps_dims=None):
+    def encode(self, *, level_dim="level", names=None):
         """Encode the coordinate into an :obj:`xarray.Dataset` following the CF conventions.
 
         The layout is:
@@ -698,54 +480,41 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         - the auxiliary coordinate ``eta`` (dimension ``level_dim``, float64) holds the dimensionless values
           ``ap / p0 + b`` and carries the CF attributes of the parametric vertical coordinate
           (``standard_name="atmosphere_hybrid_sigma_pressure_coordinate"``, ``long_name``, ``units``,
-          ``positive``, ``axis``, ``computed_standard_name``, ``formula_terms`` and ``bounds``)
+          ``positive``, ``axis``, ``computed_standard_name``, ``formula_terms`` and, when the object has
+          bounds, ``bounds``)
         - the bounds ``eta_bnds`` (dimensions ``level_dim`` and the bounds dimension) hold
-          ``ap_bnds / p0 + b_bnds`` and have their own ``formula_terms``
+          ``ap_bnds / p0 + b_bnds`` and have their own ``formula_terms``. They are written when the object
+          has bounds.
 
-        The ``ap`` form of the formula is used: the pressure is ``ap(k) + b(k) * ps``. By default the surface
-        pressure variable is only referred to in ``formula_terms``, it is not written into the dataset (see
-        ``ps_dims`` to write an all-NaN placeholder). The reference pressure :attr:`p0` is written as the scalar
-        variable ``p0`` (units "Pa") and referred to by the ``p0`` term of the ``formula_terms`` of both ``eta``
-        and its bounds, so that it is restored when the dataset is decoded with :meth:`from_xarray`. As ``eta``
-        is an auxiliary coordinate, its values are not required to be monotonic.
+        The ``ap`` form of the formula is used: the pressure is ``ap(k) + b(k) * ps``. The surface pressure
+        variable is only referred to in ``formula_terms``, it is not written into the dataset. The reference
+        pressure :attr:`p0` is written as the scalar variable ``p0`` (units "Pa") and referred to by the ``p0``
+        term of the ``formula_terms`` of both ``eta`` and its bounds, so that it is restored when the dataset is
+        decoded with :meth:`from_xarray`. As ``eta`` is an auxiliary coordinate, its values are not required to
+        be monotonic.
 
         Parameters
         ----------
         level_dim: str
             Name of the level dimension and of the level number coordinate variable.
-        bounds: bool
-            If True, write the bounds when the object has any. No error is raised when
-            there are no bounds.
         names: dict, optional
             Overrides the default names. The valid keys and their defaults are: "ap" (``"ap"``),
             "b" (``"b"``), "ap_bnds" (``"ap_bnds"``), "b_bnds" (``"b_bnds"``), "ps" (:attr:`ps_name`,
             None: no ``ps`` term is written), "p0" (``"p0"``), "eta" (``"eta"``), "eta_bnds"
             (``"eta_bnds"``) and "bnds" (``"bnds"``, bounds dimension).
-        ps_dims: dict, optional
-            Mapping from dimension name to size. When specified, the surface pressure is written as a
-            float64 placeholder variable named by the "ps" name with these dimensions (in the given order),
-            with all the values NaN and the attributes ``standard_name="surface_air_pressure"``,
-            ``units="Pa"`` and ``long_name="surface air pressure"``. The values are a read-only broadcast
-            view of a single NaN (:func:`numpy.broadcast_to`), so the placeholder needs no memory
-            until the dataset is copied or written. The dimensions must not be those of any other
-            variable written here (see ``Raises``). An empty mapping writes a scalar.
 
         Returns
         -------
         xarray.Dataset
             Dataset with the level number coordinate ``level_dim``, the auxiliary coordinate ``eta``, the
-            variables ``ap``, ``b`` and ``p0`` and, when bounds are written, ``ap_bnds``, ``b_bnds`` and
-            ``eta_bnds`` (default names). When ``ps_dims`` is specified the ``ps`` placeholder is included.
-            The levels are written in ascending level number order (the known levels); the bounds are in
-            level order.
+            variables ``ap``, ``b`` and ``p0`` and, when the object has bounds, ``ap_bnds``, ``b_bnds`` and
+            ``eta_bnds`` (default names). The levels are written in ascending level number order (the known
+            levels); the bounds are in level order.
 
         Raises
         ------
         ValueError
-            If ``ps_dims`` is specified but the "ps" name is None, a name in ``ps_dims`` is not a non-empty str, a
-            size is not a non-negative int or a name in ``ps_dims`` is the same as a written name (the level
-            dimension, any written variable, the bounds dimension when bounds are written or the "ps" name).
-            Also if ``names`` has unknown keys, a name (including that of ``ps`` and ``p0``) is the same as
+            If ``names`` has unknown keys, a name (including that of ``ps`` and ``p0``) is the same as
             another written name or dimension, the levels are unknown or :attr:`p0` is not positive.
         """
         import xarray as xr
@@ -779,7 +548,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         if self._levels is None:
             raise ValueError("Cannot encode the coordinate: the level numbers are unknown")
 
-        with_bounds = bool(bounds) and self._ap_bnds is not None
+        with_bounds = self._ap_bnds is not None
 
         # eta = ap / p0 + b requires a valid reference pressure (raises ValueError otherwise)
         p0 = self._p0_value(None)
@@ -793,23 +562,6 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             used.append(nm["ps"])
         if len(set(used)) != len(used):
             raise ValueError(f"The names of the variables and dimensions must be distinct, got {used}")
-
-        ps_shape = None
-        if ps_dims is not None:
-            if nm["ps"] is None:
-                raise ValueError("ps_dims is specified but the ps name is None")
-            try:
-                ps_dims = dict(ps_dims)
-            except (TypeError, ValueError) as e:
-                raise ValueError(f"ps_dims must be a mapping from dimension name to size: {e}") from e
-            for d, size in ps_dims.items():
-                if not isinstance(d, str) or not d:
-                    raise ValueError(f"Invalid dimension name in ps_dims: {d!r}")
-                if isinstance(size, bool) or not isinstance(size, (int, np.integer)) or size < 0:
-                    raise ValueError(f"Invalid size for dimension {d!r} in ps_dims: {size!r}")
-                if d in used:
-                    raise ValueError(f"The dimension {d!r} of ps_dims is the same as a written name, got {used}")
-            ps_shape = tuple(int(s) for s in ps_dims.values())
 
         # everything is written in level order, so that the values and the bounds follow the level numbers
         order = self._level_order()
@@ -856,17 +608,6 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                 },
             ),
         }
-
-        if ps_shape is not None:
-            data_vars[nm["ps"]] = (
-                tuple(ps_dims),
-                np.broadcast_to(np.float64(np.nan), ps_shape),
-                {
-                    "standard_name": "surface_air_pressure",
-                    "units": "Pa",
-                    "long_name": "surface air pressure",
-                },
-            )
 
         if with_bounds:
             bdims = (level_dim, nm["bnds"])
@@ -918,7 +659,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         and ``ap``, ``ap`` is zero; with ``a`` but no ``p0``, ``ap`` is zero. The :attr:`p0` of the
         object is the value of the ``p0`` variable when there is a ``p0`` term (it is valid in both
         forms). Without a ``p0`` term it is 0 in the ``a`` form (the reference pressure is unknown, so
-        :meth:`dimensionless_values` requires an explicit ``p0``) and the default 100000 Pa in the
+        :meth:`encode` cannot compute the dimensionless values) and the default 100000 Pa in the
         ``ap`` form (CMIP convention). An omitted term in the bounds only is not accepted (ValueError).
 
         The ``formula_terms`` and ``bounds`` attributes are also found when they are in the

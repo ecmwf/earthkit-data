@@ -52,13 +52,23 @@ def _read(ds, mode, tmp_path):
 
 
 def _l137_dataset(l137, variables=("t",)):
-    """Dataset with ``t(time, level, latitude, longitude)`` and the CF hybrid coordinate of the full L137 model."""
+    """Dataset with ``t(time, level, latitude, longitude)`` and the CF hybrid coordinate of the full L137 model.
+
+    The surface pressure ``ps(latitude, longitude)`` is a coordinate, as in the datasets of the xarray engine.
+    """
+    ps_attrs = {"standard_name": "surface_air_pressure", "units": "Pa", "long_name": "surface air pressure"}
     ds = xr.Dataset(
         {v: (("time", "level", "latitude", "longitude"), _data(2, N, 3, 4)) for v in variables},
-        coords={"time": TIMES, "level": np.arange(1, N + 1), "latitude": LAT, "longitude": LON},
+        coords={
+            "time": TIMES,
+            "level": np.arange(1, N + 1),
+            "latitude": LAT,
+            "longitude": LON,
+            "ps": (("latitude", "longitude"), np.full((3, 4), 1e5), ps_attrs),
+        },
     )
     model = CLS.from_half_levels(*l137)
-    return add_parametric_vertical(ds, model, "level", ps_dims={"latitude": 3, "longitude": 4})
+    return add_parametric_vertical(ds, model, "level")
 
 
 def _surface_first_dataset(l137):
@@ -167,7 +177,7 @@ def test_netcdf_hybrid_full_l137(l137, mode, tmp_path):
         assert isinstance(f.vertical, ParametricVertical)
     assert all(isinstance(f.vertical, ParametricVertical) for f in fl)
 
-    # the placeholder surface pressure is a coordinate, not a field
+    # the surface pressure is a coordinate, not a field
     assert fl.unique("parameter.variable") == {"parameter.variable": ("t",)}
 
 
@@ -279,6 +289,69 @@ def test_netcdf_hybrid_cmip6_incomplete_model(l137, mode, tmp_path):
     fl = _read(ds, mode, tmp_path)
     t = fl.sel({"parameter.variable": "t"})
     assert len(t) == 2 * 11
+    assert sorted(set(_levels(t))) == pytest.approx(sorted(lev))
+    for f in t:
+        assert isinstance(f.vertical.level(), float)
+        assert type(f.vertical) is Vertical
+        assert f.vertical.level_type() == "hybrid"
+        assert f.vertical.coefficients() is None
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_cmip6_non_zero_top(l137, mode, tmp_path):
+    # a complete model without level numbers whose top is not at zero pressure (ap=1 Pa, b=0, so that the
+    # full level values stay monotonic), like the CMIP model CanESM5 (50 Pa), stored surface-first
+    A, B = l137
+    A = A.copy()
+    A[0] = 1.0
+    ds = _cmip6_dataset((A, B))
+    assert np.all(np.diff(ds["lev"].values) < 0)  # surface first
+
+    fl = _read(ds, mode, tmp_path)
+    t = fl.sel({"parameter.variable": "t"})
+
+    # model order: 1 = top. The dataset is stored surface-first
+    assert len(t) == 2 * N
+    assert list(dict.fromkeys(_levels(t))) == list(range(N, 0, -1))
+    assert all(isinstance(x, int) for x in _levels(t))
+    _check_parametric(fl, (A, B), range(1, N + 1))
+
+    for level in (1, 60, N):
+        f = t.sel({"vertical.level": level, "time.valid_datetime": "2020-01-01T00:00"})
+        assert len(f) == 1
+        np.testing.assert_allclose(f[0].to_numpy(), ds["t"].values[0, N - level])
+
+    assert set(fl.unique("parameter.variable")["parameter.variable"]) == {"ps", "t"}
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_cmip6_suffix_taken_for_whole_model(l137, mode, tmp_path):
+    # Accepted risk: without level numbers the lowest levels of a model whose upper half levels have b=0
+    # (b is 0 on the half levels 0..53 of L137) are numbered as if they were the whole model
+    A, B = l137
+    ds = _cmip6_dataset(l137, levels=list(range(30, N + 1)))
+
+    fl = _read(ds, mode, tmp_path)
+    t = fl.sel({"parameter.variable": "t"})
+    assert len(t) == 2 * 108
+    assert list(dict.fromkeys(_levels(t))) == list(range(108, 0, -1))
+    for f in t:
+        assert isinstance(f.vertical, ParametricVertical)
+        cA, cB = f.vertical.coefficients()
+        np.testing.assert_array_equal(cA, A[29:])
+        np.testing.assert_array_equal(cB, B[29:])
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize("levels", [[136, 137], list(range(100, N + 1))])
+def test_netcdf_hybrid_cmip6_suffix_with_b_not_zero_at_top(l137, mode, levels, tmp_path):
+    # the half level at the top end has b > 0: not the whole model, the levels are the coordinate values
+    ds = _cmip6_dataset(l137, levels=levels)
+    lev = ds["lev"].values
+
+    fl = _read(ds, mode, tmp_path)
+    t = fl.sel({"parameter.variable": "t"})
+    assert len(t) == 2 * len(levels)
     assert sorted(set(_levels(t))) == pytest.approx(sorted(lev))
     for f in t:
         assert isinstance(f.vertical.level(), float)
@@ -495,7 +568,7 @@ def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first, monkey
 def test_netcdf_hybrid_level_numbers_subset(l137, mode, tmp_path):
     # a subset of the model: the levels come from the model level numbers, no coefficients
     model = CLS.from_half_levels(*l137, levels=list(range(10, 21)))
-    ds = model.encode(ps_dims=None)
+    ds = model.encode()
     ds = ds.assign_coords(latitude=LAT, longitude=LON)
     ds["t"] = (("level", "latitude", "longitude"), _data(11, 3, 4))
 
@@ -680,7 +753,7 @@ def _positive_dataset(l137, positive):
     """Dataset of the full L137 model stored as a positive "up" model (level 1 at the surface)."""
     A, B = l137
     model = CLS.from_half_levels(A[::-1], B[::-1], positive="up")
-    ds = model.encode(ps_dims=None)
+    ds = model.encode()
     ds = ds.assign_coords(latitude=LAT, longitude=LON)
     ds["t"] = (("level", "latitude", "longitude"), _data(N, 3, 4))
     ds["eta"].attrs["positive"] = positive
