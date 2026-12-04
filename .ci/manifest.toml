@@ -1,12 +1,4 @@
-# An island for now: eccodes, eckit, metkit, mir, odc, fdb, gribjump, cfgrib, and pdbufr come from PyPI.
-[[deps]]
-build-type-input = "python-build-type"
-compiler-inputs = []
-package = "multiurl"
-python-version-input = "python-version"
-ref = "develop"
-repo = "ecmwf/multiurl"
-
+# An island for now: multiurl, eccodes, eckit, metkit, mir, odc, fdb, gribjump, cfgrib, and pdbufr come from PyPI.
 [[deps]]
 build-type-input = "python-build-type"
 compiler-inputs = []
@@ -52,18 +44,6 @@ visibility = "public"
 [[trigger-downstream]]
 ref = "develop"
 repo = "ecmwf/earthkit-transforms"
-
-[[trigger-downstream]]
-ref = "main"
-repo = "ecmwf/earthkit-workflows"
-
-[[trigger-downstream]]
-ref = "develop"
-repo = "ecmwf/earthkit-hydro"
-
-[[trigger-downstream]]
-ref = "develop"
-repo = "ecmwf/earthkit-meteo"
 
 [[trigger-downstream]]
 ref = "develop"
