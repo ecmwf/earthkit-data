@@ -1,0 +1,8 @@
+{% extends "ci-infrastructure/python-runner.sh.j2" %}
+{% block test %}
+cd "$CI_SOURCE_DIR"
+python -m pytest -vv -m 'not notebook and not no_cache_init' -k 'not netcdf' --cov=. --cov-report=xml
+python -m pytest -v -m 'notebook'
+python -m pytest --forked -vv -m 'no_cache_init' -k 'not netcdf'
+python -m coverage report
+{% endblock %}
