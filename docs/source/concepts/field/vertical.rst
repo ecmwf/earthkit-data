@@ -484,8 +484,16 @@ The following rules apply to both:
   the whole model is present, i.e. all levels 1..N with bounds. Otherwise it is ``None``, e.g. for a
   subset of levels written by ``to_xarray()`` such as model levels 1, 5, ..., 137.
 - The completeness check is conservative: the lowest half level must be the surface (``b = 1``,
-  ``ap = 0``). When the level numbers are not known, the top must also be at zero pressure, so a model
-  with a non-zero top pressure and no level numbers gets no coefficients.
+  ``ap = 0``). When the level numbers are not known, the half level at the other end must also be a model top:
+  ``b = 0``, with any pressure ``ap >= 0``. The top does not have to be at zero pressure, because it is not in every
+  model (e.g. ``ap`` is 50 Pa at the top of the CMIP model CanESM5). A chain of levels whose top half level
+  has ``b > 0`` (for example the last two levels of a 137 level model) is treated as a subset of the model and gets no
+  coefficients and no level numbers.
+- Known limitation: without level numbers, a file that holds only the lowest levels of a model whose upper half levels
+  have ``b = 0`` cannot be told apart from the whole model, and it is numbered 1..N as if it were the whole model.
+  For example in the 137 level model of ERA5 ``b`` is 0 on the half levels 0 to 53, so levels 30 to 137 stored
+  without level numbers are read as a model of 108 levels. Levels 55 to 137, 100 to 137 or 136 to 137 are not affected.
+  Level numbers (a ``model_level_number`` coordinate or integer coordinate values) avoid the problem.
 - The orientation is taken from the ``positive`` attribute of the decoded coordinate (``"down"`` when it is
   missing). For ``positive="up"`` the levels are read but no coefficients are attached, because the
   earthkit hybrid level type is positive down.
