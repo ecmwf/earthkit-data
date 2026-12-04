@@ -111,6 +111,7 @@ file
   :param merger: When None, an attempt is made to merge multiple inputs by their classes (using the nearest common class). When False, no merging is attempted (available from *version 1.3*). Otherwise ``merger`` specifies a custom merger (see details :ref:`here <mergers-details>`), which is used in a lazy way when conversion to fieldlst, Xarray or pandas is requested. For further details about the merging process consult the :ref:`mergers` section.
   :type merger: None, False, object, callable, str, or tuple
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Directories and archives are supported. Stream based access is only available for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`. *New in version 0.11.0*
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
 
 
   The ``path`` can be used in a flexible way:
@@ -305,6 +306,7 @@ url
   :param filter: A filter passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param merger: A merger passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param bool split: If ``True`` and multiple URLs are provided, each URL is downloaded into its own target file instead of merging all the URLs into a single target file. Has no effect when a single URL is given. Cannot be used together with ``stream=True``. Default is ``False``. *New in version 1.3.0*
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
   :param dict \*\*kwargs: Other keyword arguments.
 
   .. code-block:: python
@@ -403,6 +405,7 @@ sample
 
   :param name_or_path: Input file name(s) or relative path(s) to the root of the remote storage folder.
   :type name_or_path: str, list, tuple
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``False``. *New in version 1.4.0*
 
   .. code-block:: python
 
@@ -429,6 +432,7 @@ stream
 
   :param stream: The stream(s)
   :type stream: stream, list, tuple
+  :param bool skip_unknown_warning: If ``True``, the warning stating that stream data has an unknown type and no reader is available for it is not logged. Applies to each stream when a list of streams is specified. Streams that cannot be read are still skipped, they just do not generate a warning. Default is ``False``. *New in version 1.4.0*
 
   In the examples below, for simplicity, we create a file stream from a GRIB file. By default :ref:`from_source() <data-sources-stream>` returns an object that can only be used as an iterator.
 
@@ -804,6 +808,7 @@ ecfs
     This service is only available at ECMWF.
 
   :param str path: The path to read. It must start with ``ec:`` followed by the path to the file to retrieve.
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``False``. *New in version 1.4.0*
   :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`file source <data-sources-file>` that reads the retrieved data.
 
 
