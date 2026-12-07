@@ -32,7 +32,7 @@ dependencies = [
   "jsonschema",
   "lru-dict",
   "markdown",
-  "multiurl>=0.3.3",
+  "multiurl>=0.3.10",
   "netcdf4",
   "pandas",
   "pdbufr>=0.13",
