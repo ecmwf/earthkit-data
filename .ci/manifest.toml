@@ -1,0 +1,54 @@
+# An island for now: multiurl, eccodes, eckit, metkit, mir, odc, fdb, gribjump, cfgrib, and pdbufr come from PyPI.
+[[deps]]
+build-type-input = "python-build-type"
+compiler-inputs = []
+package = "earthkit-utils"
+python-version-input = "python-version"
+ref = "develop"
+repo = "ecmwf/earthkit-utils"
+
+[[deps]]
+build-type-input = "python-build-type"
+compiler-inputs = []
+package = "earthkit-geo"
+python-version-input = "python-version"
+ref = "develop"
+repo = "ecmwf/earthkit-geo"
+
+[matrix.test]
+triggers = ["upstream-change", "rebuild-request"]
+
+[matrix.test.defaults]
+container = "eccr.ecmwf.int/public-ci-images/ubuntu24.04-base:latest"
+extras = "all,test,ci"
+job-script = "./.ci/test.sh.j2"
+platform = "ubuntu-24.04"
+python-build-type = "Release"
+runs-on = "ubuntu-latest"
+
+[[matrix.test.include]]
+python-version = "3.12"
+
+[[matrix.test.include]]
+python-version = "3.13"
+
+[package]
+allow-stale-deps = true
+ci-pre-commit = false
+compiler-inputs = []
+full-history = true
+name = "earthkit-data"
+repo = "ecmwf/earthkit-data"
+visibility = "public"
+
+[[trigger-downstream]]
+ref = "develop"
+repo = "ecmwf/earthkit-transforms"
+
+[[trigger-downstream]]
+ref = "develop"
+repo = "ecmwf/earthkit-plots"
+
+[[trigger-downstream]]
+ref = "develop"
+repo = "ecmwf/earthkit"

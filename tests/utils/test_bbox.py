@@ -10,9 +10,81 @@
 #
 
 
+import math
+
 import pytest
 
-from earthkit.data.utils.bbox import BoundingBox
+from earthkit.data.utils.bbox import BoundingBox, _normalise
+
+
+def _normalise_loop(lon, minimum):
+    """The loop of shifts which _normalise replaced, for values it terminates on."""
+    while lon < minimum:
+        lon += 360
+
+    while lon >= minimum + 360:
+        lon -= 360
+
+    return lon
+
+
+@pytest.mark.timeout(60)
+def test_normalise_boundaries():
+    # the result is in [minimum, minimum + 360): the minimum itself and a value
+    # just below the upper bound come back unchanged, the upper bound is the
+    # minimum again
+    assert _normalise(-180.0, -180.0) == -180.0
+    assert _normalise(179.99999999999997, -180.0) == 179.99999999999997
+    assert _normalise(180.0, -180.0) == -180.0
+    assert _normalise(540.0, -180.0) == -180.0
+    assert _normalise(0.0, 0.0) == 0.0
+    assert _normalise(360.0, 0.0) == 0.0
+    assert _normalise(-360.0, 0.0) == 0.0
+    assert _normalise(540.0, 0.0) == 180.0
+
+
+@pytest.mark.timeout(60)
+def test_normalise_matches_loop():
+    # for every value the replaced loop terminates on, the result is identical
+    for minimum in (-180.0, -90.0, 0.0, 30.0):
+        for i in range(-1000, 1001):
+            for lon in (i * 1.0, i + 0.1, i - 1e-9, minimum + 360.0 + i * 0.01):
+                got = _normalise(lon, minimum)
+                assert got == _normalise_loop(lon, minimum), (lon, minimum, got)
+                assert minimum <= got < minimum + 360.0, (lon, minimum, got)
+
+
+@pytest.mark.timeout(60)
+def test_normalise_special_values():
+    # huge finite longitudes, where a step of 360 does not change the value and
+    # the replaced loop never ended (among them the netCDF fill value 9.97e36),
+    # return in the range
+    for lon in (1e18, -1e18, 1e308, 9.969209968386869e36, -9.969209968386869e36):
+        got = _normalise(lon, -180.0)
+        assert -180.0 <= got < 180.0, (lon, got)
+
+    # a NaN stays NaN and the infinities, which have no normalised value,
+    # return NaN
+    assert math.isnan(_normalise(float("nan"), -180.0))
+    assert math.isnan(_normalise(float("inf"), -180.0))
+    assert math.isnan(_normalise(float("-inf"), -180.0))
+
+
+@pytest.mark.timeout(60)
+def test_bbox_huge_or_infinite_longitudes():
+    # what used to hang in BoundingBox.__init__ now returns: an infinite
+    # longitude has no normalised value, a huge finite one is taken modulo 360
+    bbox = BoundingBox(north=40.0, south=30.0, west=0.0, east=float("inf"))
+    assert bbox.west == 0.0
+    assert math.isnan(bbox.east)
+
+    bbox = BoundingBox(north=40.0, south=30.0, west=float("inf"), east=float("inf"))
+    assert math.isnan(bbox.west) and math.isnan(bbox.east)
+
+    fill = 9.969209968386869e36
+    bbox = BoundingBox(north=40.0, south=30.0, west=fill, east=fill)
+    assert -180.0 <= bbox.west < 180.0, bbox.west
+    assert bbox.west <= bbox.east < bbox.west + 360.0, bbox
 
 
 def test_globe():

@@ -43,6 +43,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -80,6 +81,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -117,6 +119,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -127,6 +130,7 @@ def from_source(
     *,
     use_grib_metadata_cache: bool | None = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -157,12 +161,28 @@ def from_source(
 ) -> Data: ...
 @overload
 def from_source(
+    name: Literal["ewds"],
+    dataset: str,
+    *,
+    request: Request,
+    prompt: bool = True,
+) -> Data: ...
+@overload
+def from_source(
     name: Literal["cds"],
     dataset: str,
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
     **request_kwargs: Any,
+) -> Data: ...
+@overload
+def from_source(
+    name: Literal["cmems"],
+    dataset: str,
+    *,
+    request: Request,
+    prompt: bool = True,
 ) -> Data: ...
 @overload
 def from_source(
@@ -180,6 +200,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
