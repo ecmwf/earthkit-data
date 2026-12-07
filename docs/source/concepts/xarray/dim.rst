@@ -152,16 +152,6 @@ The following example demonstrates the vertical dimensions modes:
 - :ref:`/tutorials/xr_engine/xarray_engine_level.ipynb`
 
 
-.. note::
-
-    In ECMWF MARS archive, the logarithm of the surface pressure (``lnsp``) is usually stored on model (hybrid) level 1.
-    The Xarray engine treats it as a surface variable instead: it reads the field with the level type
-    "surface" and no level. The metadata of the field itself is not changed.
-    The ``level_type`` attribute of the ``lnsp`` variable still says "hybrid".
-
-    ``lnsp`` is also used to compute the ``ps`` coordinate for hybrid levels, see :ref:`xr_hybrid_level_ps`.
-
-
 .. _xr_hybrid_level_cf:
 
 Hybrid levels and the CF vertical coordinate
@@ -169,9 +159,9 @@ Hybrid levels and the CF vertical coordinate
 
 When the vertical dimension is made of hybrid (model) levels and the fields carry the hybrid
 A/B coefficients (e.g. the ``pv`` array in GRIB), the Xarray dataset also describes the vertical coordinate
-following the CF convention for the ``atmosphere_hybrid_sigma_pressure_coordinate``. This is always
-done, there is no option to switch it off. The dimension coordinate keeps the integer model level numbers, while
-the CF parametric coordinate is stored in the auxiliary coordinate ``eta``. It applies to:
+following the `CF convention for the Atmosphere hybrid sigma pressure coordinate <https://cfconventions.org/Data/cf-conventions/cf-conventions-1.13/cf-conventions.html#_atmosphere_hybrid_sigma_pressure_coordinate>`_.
+The dimension coordinate keeps the integer model level numbers,
+while the CF parametric coordinate is stored in the auxiliary coordinate ``eta``. It applies to:
 
 - the ``"level"`` dimension when ``level_dim_mode="level"``
 - the ``"hybrid"`` dimension when ``level_dim_mode="level_per_type"``
@@ -184,21 +174,10 @@ It is not applied
 - when the variables on the dimension have different A/B coefficients. In this case a warning is logged.
 
 The dimension coordinate (``level`` or ``hybrid``) holds the integer model level numbers, so selections such as
-``ds.sel(level=137)`` keep working and the dataset stays compatible with cfgrib. It has no ``bounds`` or
-``formula_terms`` and gets the following attributes (also when the fields have no hybrid coefficients, in which
-case there is no ``eta``):
-
-.. code-block:: python
-
-    {
-        "standard_name": "model_level_number",
-        "long_name": "model level number",
-        "units": "1",
-        "positive": "down",
-    }
+``ds.sel(level=137)`` are possible.
 
 The CF parametric coordinate is the auxiliary coordinate ``eta`` defined on the level dimension. Its values are
-``ap/p0 + b`` (float64), as defined by CF, and it gets the following attributes:
+``ap/p0 + b``, as defined by CF, and it gets the following attributes:
 
 .. code-block:: python
 
@@ -242,17 +221,12 @@ formula and the bounds are added to the dataset as coordinates (not as data vari
    * - ``eta_bnds``
      - ``level``, ``bnds``
      - Bounds of ``eta``, ``ap_bnds/p0 + b_bnds``, with its own
-       ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``. There is no bounds variable for the level
-       dimension coordinate itself.
+       ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``.
    * - ``ps``
-     - the dimensions of the logarithm of the surface pressure (e.g. ``latitude``, ``longitude`` or ``values``)
-     - Surface pressure in Pa (``standard_name="surface_air_pressure"``), computed as ``exp(lnsp)``. It is only added when the
-       variable with the logarithm of the surface pressure is found with the ``surface_pressure`` option, see :ref:`xr_hybrid_level_ps`.
+     - the dimensions of the main variable except for the level dimension
+     - Surface pressure in Pa (``standard_name="surface_air_pressure"``). It is only added when the
+       variable the surface pressure is found with the ``surface_pressure`` option, see :ref:`xr_hybrid_level_ps`.
        Otherwise there is no ``ps`` coordinate.
-
-The coordinates are written as variables when the dataset is saved to netCDF, so the file describes the hybrid
-coordinate following CF through ``eta``. The ``ps`` term refers to a variable of the file when the surface pressure was found,
-see :ref:`xr_hybrid_level_ps`.
 
 The names above are resolved against the final dataset, after any renaming of the variables and dimensions. When a name is already
 taken, the existing variable is reused if it is identical to the new one, otherwise the new variable is renamed
@@ -297,15 +271,11 @@ The default value is defined in the profiles (the same for all the built-in prof
         - metadata.paramId: 134
         - parameter.variable: sp
 
-Here ``parameter.standard_name`` is the metadata of the field, not the attribute of the Xarray variable. earthkit-data does not set a
-standard name for the GRIB parameter ``lnsp`` (``parameter.standard_name`` is None, since ecCodes has no CF standard name for it),
-so by default it is recognised by its paramId or by ``parameter.variable``.
-
 The value of the option is used in the following way:
 
 - A value replaces the default as a whole, it is not merged with it. For example ``{"sp": ...}`` looks only for an ``sp`` variable and
   ``lnsp`` is not looked for any more.
-- ``False``, ``{}`` and ``[]`` disable the search: the ``ps`` term refers to a variable that is not in the dataset (see below) and
+- ``False`` or ``{}`` disable the search: the ``ps`` formula term refers to a variable that is not in the dataset (see below) and
   no warning is emitted.
 - ``None``, or not specifying the option, means the default value.
 - An invalid value (e.g. a key other than ``"lnsp"`` and ``"sp"``, or a condition that is not a non-empty dict with ``str`` keys)
@@ -315,14 +285,9 @@ The search is done in this order: the keys of the dict (``"lnsp"`` comes first i
 (in the order of the list), then the data variables in the order they have in the dataset. The first variable that matches wins.
 A variable matches a condition when both of the following are true:
 
-- the first input field of the variable has the value given in the condition for each of the keys. Only the first field is looked
-  at, the other fields of the variable are not checked. The values are compared for equality (``==``), so use scalar values
-  (numbers or strings). A key that is missing from the field reads as ``None``: it only matches the condition value ``None``.
+- the first input field of the variable has the value given in the condition for each of the keys.
 - the dimensions of the variable are those of every hybrid level variable without the level dimension and without the level type
   dimension (in the same order), e.g. ``(latitude, longitude)`` for ``t(level, latitude, longitude)``.
-
-A variable that matches the condition but not the dimensions is skipped, and the search goes on with the next variable, the next
-condition and the next key.
 
 .. code-block:: python
 
@@ -385,17 +350,12 @@ To make the formula usable assign a variable with the name given by the ``ps`` t
     # pressure on the full levels
     p = ds["ap"] + ds["b"] * ds[ps_name]
 
-The matching has the following limits:
+.. note::
 
-- The surface pressure is matched by dimensions only, not by the values of the coordinates. A dimension that has a single value is squeezed
-  (see :ref:`xr_squeeze_and_ensure_dims`) and leaves no coordinate, so it is not compared: for example ``t`` of one ensemble member and ``sp`` of
-  another single member have the same dimensions and match.
-- The conditions are checked on the first field of the variable, as read from the input, so the keys defined by ``remapping`` are not available
-  and ``parameter.variable`` is the name before ``rename_variables`` is applied. The search does not depend on the names of the variables or on their attributes
-  in the dataset, so ``rename_variables``, ``variable_key``, ``variable_attrs`` and ``rename_attrs`` have no effect on it.
-- When the dataset is split (see ``split_dims``) the surface pressure can end up in another dataset than the hybrid level variables. The dataset
-  with the hybrid levels then has no surface pressure and the warning is emitted for it.
-- A surface pressure on another grid than the hybrid level variables is an error when the dataset is generated, as for any other variables on different grids.
+    In ECMWF MARS archive, the logarithm of the surface pressure (``lnsp``) is usually stored on model (hybrid) level 1.
+    The Xarray engine treats it as a surface variable instead: it reads the field with the level type
+    "surface" and no level. The metadata of the field itself is not changed.
+    The ``level_type`` attribute of the ``lnsp`` variable still says "hybrid".
 
 .. note::
 
