@@ -1,3 +1,6 @@
+# Binary PP files: identify tags *.pp as Puppet text, so the text hooks
+# (trailing-whitespace, end-of-file-fixer, mixed-line-ending) would corrupt them.
+exclude: \.pp$
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0
