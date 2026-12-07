@@ -17,11 +17,14 @@ global grid (7 latitudes, 12 longitudes), valid at 2020-12-07 06:00:
 - ``t-q-lnsp-137ml-era5.grib``: the 137 model levels (275 fields)
 - ``t-q-lnsp-132-137ml-era5.grib``: the levels 132 to 137 (13 fields)
 
+``t-q-sp-132-137ml-era5.grib`` has t and q on the levels 132 to 137 and sp instead of lnsp (13 fields).
+
 The tests cover the GRIB metadata, the conversion to xarray with the CF parametric vertical
 coordinate and the round trip through a NetCDF file.
 """
 
 import datetime
+import warnings
 from typing import NamedTuple
 
 import numpy as np
@@ -77,6 +80,8 @@ class Case(NamedTuple):
 
 CASE_137 = Case("t-q-lnsp-137ml-era5.grib", 275, tuple(range(1, 138)))
 CASE_132_137 = Case("t-q-lnsp-132-137ml-era5.grib", 13, tuple(range(132, 138)))
+# same levels as CASE_132_137, with sp instead of lnsp
+SP_FILE = "t-q-sp-132-137ml-era5.grib"
 
 CASES = [pytest.param(CASE_137, id="137ml"), pytest.param(CASE_132_137, id="132-137ml")]
 
@@ -170,7 +175,8 @@ def test_xr_engine_hybrid_era5_fieldlist_lnsp(fl):
     assert f.get("metadata.shortName") == "lnsp"
     assert f.get("metadata.typeOfLevel") == "hybrid"
     assert f.get("metadata.level") == 1
-    assert f.get("parameter.standard_name") == "logarithm_of_surface_air_pressure"
+    # ecCodes has no standard name for lnsp
+    assert f.get("parameter.standard_name") is None
 
     # lnsp = log(surface pressure in Pa)
     values = f.to_numpy()
@@ -269,7 +275,8 @@ def test_xr_engine_hybrid_era5_to_xarray_dims(case, fl, squeeze, lazy_load):
 
     assert ds["t"].attrs["standard_name"] == "air_temperature"
     assert ds["q"].attrs["standard_name"] == "specific_humidity"
-    assert ds["lnsp"].attrs["standard_name"] == "logarithm_of_surface_air_pressure"
+    # lnsp has no standard name, it is found with the other metadata
+    assert "standard_name" not in ds["lnsp"].attrs
 
 
 @pytest.mark.parametrize("lazy_load", [True, False])
@@ -402,6 +409,121 @@ def test_xr_engine_hybrid_era5_to_xarray_same_for_both_files(squeeze):
         np.testing.assert_array_equal(ds2[name].values, ds1[name].values)
     for name in ("t", "q"):
         np.testing.assert_array_equal(ds2[name].values, sel[name].values)
+
+
+# sp instead of lnsp
+
+
+def read_sp_file():
+    """Return the fields of ``t-q-sp-132-137ml-era5.grib``.
+
+    The file has t and q on the levels 132 to 137 (GRIB2) and sp (GRIB1, on the surface). The grid sections
+    of GRIB1 and GRIB2 messages have different ids, so the fields would not be on the same grid for earthkit:
+    sp is converted to GRIB2.
+    """
+    fl = ekd.from_source("file", earthkit_test_data_file(SP_FILE)).to_fieldlist()
+    assert len(fl) == 13
+    fields = [f.set({"metadata.edition": 2}) if f.get("metadata.edition") == 1 else f for f in fl]
+    return ekd.FieldList.from_fields(fields)
+
+
+def test_xr_engine_hybrid_era5_sp_fieldlist():
+    fl = read_sp_file()
+
+    assert sorted(fl.unique("parameter.variable")["parameter.variable"]) == ["q", "sp", "t"]
+    for var in ("t", "q"):
+        assert levels_of(fl, var) == CASE_132_137.levels
+
+    sp = sub(fl, "sp")
+    assert len(sp) == 1
+    f = sp[0]
+    assert f.get("metadata.paramId") == 134
+    assert f.get("vertical.level_type") == "surface"
+    assert f.get("parameter.standard_name") == "surface_air_pressure"
+    assert f.shape == (NLAT, NLON)
+    # surface pressure in Pa
+    assert 40000.0 < f.to_numpy().min() < f.to_numpy().max() < 110000.0
+
+
+@pytest.mark.parametrize("lazy_load", [True, False])
+@pytest.mark.parametrize(
+    "value",
+    [
+        # the default value
+        None,
+        {"sp": {"metadata.paramId": 134}},
+        {"sp": {"parameter.variable": "sp"}},
+        {"sp": {"parameter.standard_name": "surface_air_pressure"}},
+        {"lnsp": {"metadata.paramId": 152}, "sp": {"metadata.paramId": 134}},
+    ],
+)
+def test_xr_engine_hybrid_era5_sp_to_xarray_ps(value, lazy_load):
+    fl = read_sp_file()
+    A, B = grib_coefficients(fl)
+
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        ds = fl.to_xarray(lazy_load=lazy_load, surface_pressure=value)
+
+    assert not [r for r in records if issubclass(r.category, UserWarning) and "surface_pressure" in str(r.message)]
+    assert sorted(ds.data_vars) == ["q", "sp", "t"]
+
+    # the ps term refers to the sp variable, nothing is added
+    assert "ps" not in ds.variables
+    assert "sp" in ds.data_vars
+    assert "sp" not in ds.coords
+    assert ds["sp"].dims == ("latitude", "longitude")
+    assert ds["sp"].attrs["standard_name"] == "surface_air_pressure"
+    np.testing.assert_array_equal(np.asarray(ds["sp"].values), sub(fl, "sp")[0].to_numpy())
+
+    eta = ds["eta"]
+    assert eta.attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+    assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
+    assert ds["level"].values.tolist() == list(CASE_132_137.levels)
+    ilev = np.asarray(CASE_132_137.levels)
+    np.testing.assert_allclose(ds["ap_bnds"].values, np.stack([A[ilev - 1], A[ilev]], axis=1), rtol=1e-12)
+    np.testing.assert_allclose(ds["b_bnds"].values, np.stack([B[ilev - 1], B[ilev]], axis=1), rtol=1e-12)
+
+
+def test_xr_engine_hybrid_era5_sp_to_xarray_only_lnsp():
+    fl = read_sp_file()
+
+    # the file has no lnsp
+    with pytest.warns(UserWarning, match="No surface pressure variable found") as records:
+        ds = fl.to_xarray(surface_pressure={"lnsp": {"metadata.paramId": 152}})
+
+    assert len(records) == 1
+    assert "'level'" in str(records[0].message)
+    assert "ps" not in ds.variables
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+
+
+def test_xr_engine_hybrid_era5_sp_to_xarray_disabled():
+    fl = read_sp_file()
+
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        ds = fl.to_xarray(surface_pressure=False)
+
+    assert not [r for r in records if issubclass(r.category, UserWarning) and "surface_pressure" in str(r.message)]
+    # sp is not looked for
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+    assert "ps" not in ds.variables
+
+
+def test_xr_engine_hybrid_era5_sp_to_xarray_netcdf_roundtrip(tmp_path):
+    fl = read_sp_file()
+    path = str(tmp_path / "era5_sp_ml.nc")
+    fl.to_xarray(add_earthkit_attrs=False).to_netcdf(path)
+
+    with xr.open_dataset(path) as ds:
+        assert sorted(ds.data_vars) == ["q", "sp", "t"]
+        assert "ps" not in ds.variables
+        assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+        assert ds["sp"].attrs["standard_name"] == "surface_air_pressure"
+        model = decode_parametric_vertical(ds)
+        assert model.ps_name == "sp"
+        assert model.levels.tolist() == list(CASE_132_137.levels)
 
 
 # to_fieldlist

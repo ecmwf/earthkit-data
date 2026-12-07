@@ -419,8 +419,11 @@ class BackendDataBuilder(metaclass=ABCMeta):
 
         xr_coords = self.coords()
 
-        # read the hybrid level coefficients now, building the variables may release the source fields
-        hybrid_level_dims = collect_level_dims(var_builders, self.tensor_coords, self.profile.variable.rename)
+        # read the hybrid level coefficients and the metadata used to find the surface pressure now, building
+        # the variables may release the source fields
+        hybrid_level_dims = collect_level_dims(
+            var_builders, self.tensor_coords, self.profile.variable.rename, self.profile.surface_pressure
+        )
 
         # build variables
         xr_vars = {

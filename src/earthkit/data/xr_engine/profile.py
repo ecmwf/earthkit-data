@@ -103,6 +103,86 @@ class AuxCoords(dict):
             self[coord_label] = (key, dims)
 
 
+# the kinds of surface pressure variable that can be used for the "ps" term of the hybrid vertical coordinate
+SURFACE_PRESSURE_KINDS = ("lnsp", "sp")
+
+
+def normalise_surface_pressure(value):
+    """Validate the ``surface_pressure`` option and convert it into an ordered list.
+
+    Parameters
+    ----------
+    value: dict or object with a False truth value
+        A dict with the optional keys "lnsp" and "sp". Each value is a non-empty dict
+        (a conjunction of ``metadata key -> value`` conditions) or a non-empty list of
+        such dicts (alternatives). Any other value ``v`` with ``bool(v)`` False (e.g.
+        ``False``, ``{}`` or ``[]``) means that the surface pressure is not searched for.
+        ``value`` is not modified.
+
+    Returns
+    -------
+    list of tuple
+        One ``(kind, conditions)`` tuple for each key in ``value``, in the order of the keys,
+        where ``conditions`` is the list of the condition dicts in the order given by the user.
+        The list is empty when the search is disabled. The result does not share any mutable
+        object with ``value``.
+
+    Raises
+    ------
+    ValueError
+        When ``value`` is not valid.
+    """
+    import copy
+
+    if not value:
+        return []
+
+    if not isinstance(value, dict):
+        raise ValueError(
+            "Invalid surface_pressure: expected a dict with the optional keys 'lnsp' and 'sp', or a value "
+            f"such as False, {{}} or [] to disable it, got {value!r}"
+        )
+
+    result = []
+    for kind, conditions in value.items():
+        if kind not in SURFACE_PRESSURE_KINDS:
+            raise ValueError(
+                f"Invalid surface_pressure: unknown key {kind!r}, the only keys allowed are "
+                f"{', '.join(repr(x) for x in SURFACE_PRESSURE_KINDS)}"
+            )
+
+        if isinstance(conditions, dict):
+            conditions = [conditions]
+        elif not isinstance(conditions, list):
+            raise ValueError(
+                f"Invalid surface_pressure[{kind!r}]: expected a dict or a list of dicts, got {conditions!r}"
+            )
+
+        if not conditions:
+            raise ValueError(f"Invalid surface_pressure[{kind!r}]: the list of conditions must not be empty")
+
+        items = []
+        for condition in conditions:
+            if not isinstance(condition, dict):
+                raise ValueError(
+                    f"Invalid surface_pressure[{kind!r}]: every condition must be a dict mapping "
+                    f"metadata keys to values, got {condition!r}"
+                )
+            if not condition:
+                raise ValueError(f"Invalid surface_pressure[{kind!r}]: a condition must not be an empty dict")
+            for key in condition:
+                if not isinstance(key, str):
+                    raise ValueError(
+                        f"Invalid surface_pressure[{kind!r}]: the keys of a condition must be str "
+                        f"(metadata keys), got {key!r}"
+                    )
+            items.append(copy.deepcopy(condition))
+
+        result.append((kind, items))
+
+    return result
+
+
 class ProfileConf:
     def __init__(self):
         self._conf = {}
@@ -248,6 +328,9 @@ class MonoVariable(ProfileVariable):
 
 class Profile:
     USER_ONLY_OPTIONS = ["remapping", "patch", "fill_metadata", "aux_coords"]
+    # Options with a dict default for which a user value replaces the default as a whole (it is
+    # neither merged with it nor required to be a dict). Their values are validated in __init__.
+    REPLACE_OPTIONS = ["surface_pressure"]
     DEFAULT_PROFILE_NAME = "earthkit"
 
     def __init__(
@@ -277,6 +360,10 @@ class Profile:
 
         self.remapping = RemappingBuilder(kwargs.pop("remapping", None), patch)
         self.aux_coords = AuxCoords(kwargs.pop("aux_coords", None))
+
+        # surface pressure for the "ps" term of the hybrid vertical coordinate: an ordered list of
+        # (kind, [condition dicts]) tuples, empty when the search is disabled
+        self.surface_pressure = normalise_surface_pressure(kwargs.pop("surface_pressure"))
 
         # variables
         mono_variable = kwargs.pop("mono_variable")
@@ -402,6 +489,7 @@ class Profile:
 
         kwargs = copy.deepcopy(kwargs)
         opt = copy.deepcopy(PROFILE_CONF.defaults)
+        conf = copy.deepcopy(conf)
 
         def _deprec_array_module(data):
             """Deprecated: use 'array_namespace' instead."""
@@ -429,7 +517,9 @@ class Profile:
         for d in [conf, kwargs]:
             for k, v in d.items():
                 if k in PROFILE_CONF.defaults and v is not None:
-                    if isinstance(PROFILE_CONF.defaults[k], dict):
+                    if k in cls.REPLACE_OPTIONS:
+                        opt[k] = v
+                    elif isinstance(PROFILE_CONF.defaults[k], dict):
                         if not isinstance(v, dict):
                             raise ValueError(f"Expected dict for key {k} in profile {name}")
                         if "__overwrite__" in v:
@@ -454,7 +544,7 @@ class Profile:
                 return True
 
         for k, v in opt.items():
-            if k in PROFILE_CONF.defaults:
+            if k in PROFILE_CONF.defaults and k not in cls.REPLACE_OPTIONS:
                 any(_check_type(k, v, t) for t in [dict, list, bool])
 
         if opt["decode_timedelta"] is None:
@@ -473,10 +563,13 @@ class Profile:
             conf = PROFILE_CONF.get(name)
 
         opt = copy.deepcopy(PROFILE_CONF.defaults)
+        conf = copy.deepcopy(conf)
 
         for k, v in conf.items():
             if k in PROFILE_CONF.defaults and v is not None:
-                if isinstance(PROFILE_CONF.defaults[k], dict):
+                if k in cls.REPLACE_OPTIONS:
+                    opt[k] = v
+                elif isinstance(PROFILE_CONF.defaults[k], dict):
                     if not isinstance(v, dict):
                         raise ValueError(f"Expected dict for key {k} in profile {name}")
                     if "__overwrite__" in v:

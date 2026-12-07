@@ -12,6 +12,7 @@
 """Tests for the CF hybrid sigma-pressure parametric vertical coordinate added by the xr_engine."""
 
 import contextlib
+import copy
 import datetime
 import logging
 import warnings
@@ -25,12 +26,13 @@ from earthkit.data.field.cf import decode_parametric_vertical, parse_formula_ter
 
 PARAMETRIC_LOGGER = "earthkit.data.xr_engine.parametric"
 
-# standard names of the surface pressure variables the "ps" term of the formula is taken from
+# standard names of the surface pressure variables. The one of sp is the cfName of ecCodes. lnsp has no
+# standard name in GRIB: the one here is only given to some synthetic fields
 SP = "surface_air_pressure"
 LNSP = "logarithm_of_surface_air_pressure"
 
 # start of the UserWarning emitted when no surface pressure variable is found
-MISSING_PS = "No variable with the standard_name 'surface_air_pressure'"
+MISSING_PS = "No surface pressure variable found"
 
 # attributes of the coordinate "ps" computed from lnsp (besides the comment)
 PS_ATTRS = {"standard_name": SP, "units": "Pa", "long_name": "surface air pressure"}
@@ -290,7 +292,6 @@ def check_ps_sp(ds, names, sp="sp"):
     assert names["ps"] == sp
     assert sp in ds.data_vars
     assert sp not in ds.coords
-    assert ds[sp].attrs["standard_name"] == SP
     if sp != "ps":
         assert "ps" not in ds.variables
 
@@ -311,7 +312,6 @@ def check_ps_lnsp(ds, names, lnsp="lnsp", ps="ps"):
     # lnsp is a data variable, it is not changed
     assert lnsp in ds.data_vars
     assert lnsp not in ds.coords
-    assert ds[lnsp].attrs["standard_name"] == LNSP
 
 
 def check_no_hybrid(ds):
@@ -336,6 +336,8 @@ def test_xr_engine_hybrid_level(allow_holes, lazy_load):
 
     assert sorted(ds.data_vars) == ["lnsp", "t"]
     assert ds["t"].dims == ("level", "latitude", "longitude")
+    # lnsp is found with its metadata: the GRIB lnsp has no standard name
+    assert "standard_name" not in ds["lnsp"].attrs
 
     names = check_hybrid(ds, "level", A, B)
     # the ps term refers to the coordinate ps = exp(lnsp)
@@ -875,6 +877,7 @@ def test_xr_engine_hybrid_ps_sp(lazy_load):
 
     assert sorted(ds.data_vars) == ["sp", "t"]
     assert ds["sp"].dims == ("latitude", "longitude")
+    assert ds["sp"].attrs["standard_name"] == SP
     names = check_hybrid(ds, "level", A, B)
     # the term refers to the sp variable, no variable is added
     check_ps_sp(ds, names)
@@ -912,7 +915,8 @@ def test_xr_engine_hybrid_ps_sp_and_lnsp(lazy_load, sp_first):
 
 
 @pytest.mark.parametrize("lazy_load", [True, False])
-def test_xr_engine_hybrid_ps_first_of_same_standard_name(lazy_load):
+def test_xr_engine_hybrid_ps_first_of_same_condition(lazy_load):
+    # both variables match the same condition of the default value (the standard name of sp)
     fl = combine(
         synthetic_fields("t"),
         synthetic_sp_fields("sp_b"),
@@ -930,7 +934,8 @@ def test_xr_engine_hybrid_ps_first_of_same_standard_name(lazy_load):
 
 
 @pytest.mark.parametrize("lazy_load", [True, False])
-def test_xr_engine_hybrid_ps_first_of_same_standard_name_lnsp(lazy_load):
+def test_xr_engine_hybrid_ps_first_of_same_condition_lnsp(lazy_load):
+    # the standard name of lnsp is not in the default value: it is given in the surface_pressure option
     fl = combine(
         synthetic_fields("t"),
         synthetic_sp_fields("lnsp_b", standard_name=LNSP),
@@ -938,7 +943,7 @@ def test_xr_engine_hybrid_ps_first_of_same_standard_name_lnsp(lazy_load):
     )
 
     with no_ps_warning():
-        ds = fl.to_xarray(lazy_load=lazy_load)
+        ds = fl.to_xarray(lazy_load=lazy_load, surface_pressure={"lnsp": {"parameter.standard_name": LNSP}})
 
     candidates = [v for v in ds.data_vars if v in ("lnsp_a", "lnsp_b")]
     assert len(candidates) == 2
@@ -1030,16 +1035,32 @@ def test_xr_engine_hybrid_ps_missing_warning_message():
 
     msgs = [str(r.message) for r in ps_warnings(records)]
     assert len(msgs) == 1
-    assert "surface_air_pressure" in msgs[0]
-    assert "logarithm_of_surface_air_pressure" in msgs[0]
+    # the message names the profile key and the level dimension, not the standard names
+    assert "surface_pressure" in msgs[0]
     assert "'level'" in msgs[0]
     assert "'ps'" in msgs[0]
     assert "missing" in msgs[0]
+    assert "standard_name" not in msgs[0]
+    assert "surface_air_pressure" not in msgs[0]
 
 
 @pytest.mark.cache
-def test_xr_engine_hybrid_ps_missing_variable_without_standard_name():
-    # variables with the name sp or lnsp but without the standard name are not used
+def test_xr_engine_hybrid_ps_missing_warning_message_renamed_level_dim():
+    fl = ml_fieldlist().sel({"parameter.variable": "t"})
+
+    with pytest.warns(UserWarning) as records:
+        ds = fl.to_xarray(rename_dims={"level": "lev"})
+
+    msgs = [str(r.message) for r in ps_warnings(records)]
+    assert len(msgs) == 1
+    assert "'lev'" in msgs[0]
+    assert "surface_pressure" in msgs[0]
+    check_ps_missing(ds, check_hybrid(ds, "lev", *ml_coefficients(fl)))
+
+
+@pytest.mark.cache
+def test_xr_engine_hybrid_ps_variable_without_standard_name():
+    # variables with the name sp or lnsp are found without a standard name: lnsp is preferred
     A, B = A11, B11
     fl = combine(
         synthetic_fields("t"),
@@ -1047,24 +1068,46 @@ def test_xr_engine_hybrid_ps_missing_variable_without_standard_name():
         synthetic_sp_fields("lnsp", standard_name=None),
     )
 
-    ds = to_xarray_missing_ps(fl)
+    with no_ps_warning():
+        ds = fl.to_xarray()
 
     assert sorted(ds.data_vars) == ["lnsp", "sp", "t"]
+    assert "standard_name" not in ds["sp"].attrs
+    assert "standard_name" not in ds["lnsp"].attrs
     names = check_hybrid(ds, "level", A, B)
-    check_ps_missing(ds, names)
-    assert names["ps"] == "ps"
+    check_ps_lnsp(ds, names)
 
 
-def test_xr_engine_hybrid_ps_missing_other_standard_name():
+@pytest.mark.parametrize("variable", ["sp", "msl"])
+def test_xr_engine_hybrid_ps_other_standard_name(variable):
+    # the standard name is not used for the search: the variable sp is found by its name (the default value)
+    # even if it has the standard name of another variable, and msl is not found
     fl = combine(
         synthetic_fields("t"),
-        synthetic_sp_fields("sp", standard_name="air_pressure_at_mean_sea_level"),
+        synthetic_sp_fields(variable, standard_name="air_pressure_at_mean_sea_level"),
     )
 
-    ds = to_xarray_missing_ps(fl)
+    if variable == "sp":
+        with no_ps_warning():
+            ds = fl.to_xarray()
+        names = check_hybrid(ds, "level", A11, B11)
+        check_ps_sp(ds, names)
+    else:
+        ds = to_xarray_missing_ps(fl)
+        names = check_hybrid(ds, "level", A11, B11)
+        check_ps_missing(ds, names)
+
+
+@pytest.mark.parametrize("variable", ["sp", "msl"])
+def test_xr_engine_hybrid_ps_standard_name_of_sp(variable):
+    # the standard name of sp is a condition of the default value, whatever the name of the variable
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields(variable, standard_name=SP))
+
+    with no_ps_warning():
+        ds = fl.to_xarray()
 
     names = check_hybrid(ds, "level", A11, B11)
-    check_ps_missing(ds, names)
+    check_ps_sp(ds, names, sp=variable)
 
 
 @pytest.mark.cache
@@ -1075,17 +1118,39 @@ def test_xr_engine_hybrid_ps_missing_other_standard_name():
         {"rename_attrs": {"standard_name": "cf_name"}},
     ],
 )
-def test_xr_engine_hybrid_ps_missing_no_standard_name_attr(kwargs):
-    # lnsp does not have the attribute standard_name, so the detection is off
+def test_xr_engine_hybrid_ps_no_standard_name_attr(kwargs):
+    # the surface pressure is found from the first field, whatever the attributes of the variables
     fl = ml_fieldlist()
     A, B = ml_coefficients(fl)
 
-    ds = to_xarray_missing_ps(fl, **kwargs)
+    with no_ps_warning():
+        ds = fl.to_xarray(**kwargs)
 
     assert sorted(ds.data_vars) == ["lnsp", "t"]
     assert "standard_name" not in ds["lnsp"].attrs
     names = check_hybrid(ds, "level", A, B)
-    check_ps_missing(ds, names)
+    check_ps_lnsp(ds, names)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize(
+    "kwargs",
+    [
+        {"variable_attrs": ["parameter.long_name"]},
+        {"rename_attrs": {"standard_name": "cf_name"}},
+    ],
+)
+def test_xr_engine_hybrid_ps_sp_no_standard_name_attr(kwargs):
+    fl = combine(ml_t_fields(), [ml_sp_field()])
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(**kwargs)
+
+    assert sorted(ds.data_vars) == ["sp", "t"]
+    assert "standard_name" not in ds["sp"].attrs
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_sp(ds, names)
 
 
 @pytest.mark.parametrize("sp_kind", ["sp", "lnsp"])
@@ -1861,30 +1926,478 @@ def test_xr_engine_hybrid_ps_missing_members_differ_level_type_dim():
     check_ps_missing(ds, names)
 
 
+# the surface_pressure option of the profile
+
+
+def to_xarray_route(fl, route, **kwargs):
+    if route == "to_xarray":
+        return fl.to_xarray(**kwargs)
+
+    import xarray as xr
+
+    return xr.open_dataset(fl, engine="earthkit", **kwargs)
+
+
+def sp_field_with_units(units, member, variable="sp"):
+    return ekd.Field.from_components(
+        values=np.arange(3, dtype=np.float64),
+        parameter={"variable": variable, "units": units},
+        vertical={"level": 0, "level_type": "surface"},
+        ensemble={"member": member},
+    )
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # the default: lnsp, then sp
+        (None, "lnsp"),
+        ({"lnsp": {"metadata.paramId": 152}, "sp": {"metadata.paramId": 134}}, "lnsp"),
+        # the kinds are tried in the order of the value
+        ({"sp": {"metadata.paramId": 134}, "lnsp": {"metadata.paramId": 152}}, "sp"),
+        ({"sp": {"metadata.paramId": 134}}, "sp"),
+        ({"lnsp": {"metadata.paramId": 152}}, "lnsp"),
+    ],
+)
+def test_xr_engine_hybrid_ps_option_kind_order(value, expected):
+    fl = combine(ml_t_fields(), [ml_lnsp_field(), ml_sp_field()])
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure=value)
+
+    assert sorted(ds.data_vars) == ["lnsp", "sp", "t"]
+    names = check_hybrid(ds, "level", A, B)
+    if expected == "sp":
+        check_ps_sp(ds, names)
+        assert "ps" not in ds.variables
+    else:
+        check_ps_lnsp(ds, names)
+
+
+@pytest.mark.cache
+def test_xr_engine_hybrid_ps_option_only_sp_ignores_lnsp():
+    # the file only has lnsp, which is not looked for
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    ds = to_xarray_missing_ps(fl, surface_pressure={"sp": {"metadata.paramId": 134}})
+
+    assert sorted(ds.data_vars) == ["lnsp", "t"]
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_missing(ds, names)
+    assert names["ps"] == "ps"
+
+
+@pytest.mark.cache
+def test_xr_engine_hybrid_ps_option_only_lnsp_ignores_sp():
+    fl = combine(ml_t_fields(), [ml_sp_field()])
+    A, B = ml_coefficients(fl)
+
+    ds = to_xarray_missing_ps(fl, surface_pressure={"lnsp": {"metadata.paramId": 152}})
+
+    assert sorted(ds.data_vars) == ["sp", "t"]
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_missing(ds, names)
+
+
+@pytest.mark.parametrize("lazy_load", [True, False])
+@pytest.mark.parametrize("kind", ["lnsp", "sp"])
+def test_xr_engine_hybrid_ps_option_custom_condition(kind, lazy_load):
+    # a variable that is not found by the default value
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("my_ps", standard_name=None))
+
+    ds = to_xarray_missing_ps(fl, lazy_load=lazy_load)
+    check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+    with no_ps_warning():
+        ds = fl.to_xarray(lazy_load=lazy_load, surface_pressure={kind: {"parameter.variable": "my_ps"}})
+
+    names = check_hybrid(ds, "level", A11, B11)
+    if kind == "sp":
+        check_ps_sp(ds, names, sp="my_ps")
+    else:
+        check_ps_lnsp(ds, names, lnsp="my_ps")
+
+
+@pytest.mark.parametrize("conditions_order", ["ab", "ba"])
+@pytest.mark.parametrize("present", [("p_a", "p_b"), ("p_b", "p_a"), ("p_a",), ("p_b",)])
+def test_xr_engine_hybrid_ps_option_alternatives(present, conditions_order):
+    fl = combine(synthetic_fields("t"), *(synthetic_sp_fields(v, standard_name=None) for v in present))
+    conditions = [{"parameter.variable": f"p_{x}"} for x in conditions_order]
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure={"sp": conditions})
+
+    # the first condition of the list that matches a variable, whatever the order of the variables
+    expected = next(c["parameter.variable"] for c in conditions if c["parameter.variable"] in present)
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_sp(ds, names, sp=expected)
+
+
+def test_xr_engine_hybrid_ps_option_and_condition():
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp", standard_name=None))
+    # the units of the synthetic fields are K, there is no paramId
+    ok = {"parameter.variable": "sp", "parameter.units": "K"}
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure={"sp": ok})
+    check_ps_sp(ds, check_hybrid(ds, "level", A11, B11))
+
+    # one wrong value or one missing key in the condition: it does not match
+    for wrong in (
+        {"parameter.variable": "sp", "parameter.units": "Pa"},
+        {"parameter.variable": "other", "parameter.units": "K"},
+        {"parameter.variable": "sp", "metadata.paramId": 134},
+    ):
+        ds = to_xarray_missing_ps(fl, surface_pressure={"sp": wrong})
+        check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+        # but another alternative can
+        with no_ps_warning():
+            ds = fl.to_xarray(surface_pressure={"sp": [wrong, ok]})
+        check_ps_sp(ds, check_hybrid(ds, "level", A11, B11))
+
+
+def test_xr_engine_hybrid_ps_option_first_field_only():
+    # the units of sp are Pa for the first member, hPa for the second one
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_fields("t", member=1),
+        [sp_field_with_units("Pa", 0), sp_field_with_units("hPa", 1)],
+    )
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure={"sp": {"parameter.units": "Pa", "parameter.variable": "sp"}})
+
+    assert ds["sp"].dims == ("member", "values")
+    check_ps_sp(ds, check_hybrid(ds, "level", A11, B11))
+
+    # the other fields of the variable are not looked at
+    ds = to_xarray_missing_ps(fl, surface_pressure={"sp": {"parameter.units": "hPa", "parameter.variable": "sp"}})
+    check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+
+def test_xr_engine_hybrid_ps_option_condition_key_not_remapped():
+    # the fields are read as they are: the keys of the remapping are not available
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp", standard_name=None))
+    remapping = {"vname": "{parameter.variable}_v"}
+
+    ds = to_xarray_missing_ps(fl, remapping=remapping, surface_pressure={"sp": {"vname": "sp_v"}})
+    check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+    with no_ps_warning():
+        ds = fl.to_xarray(
+            remapping=remapping, variable_key="vname", surface_pressure={"sp": {"parameter.variable": "sp"}}
+        )
+    assert sorted(ds.data_vars) == ["sp_v", "t_v"]
+    check_ps_sp(ds, check_hybrid(ds, "level", A11, B11), sp="sp_v")
+
+
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_hybrid_ps_dims_skip_to_next_kind(lazy_load):
+    # lnsp has the metadata of the first kind but a member dimension that t has not: it is skipped and sp is used
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("lnsp", member=0),
+        synthetic_sp_fields("lnsp", member=1),
+        synthetic_sp_fields("sp", member=0),
+    )
+
+    with no_ps_warning():
+        ds = fl.to_xarray(lazy_load=lazy_load)
+
+    assert ds["t"].dims == ("level", "values")
+    assert ds["lnsp"].dims == ("member", "values")
+    assert ds["sp"].dims == ("values",)
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_sp(ds, names)
+    assert "ps" not in ds.variables
+
+
+def test_xr_engine_hybrid_ps_dims_skip_to_next_condition():
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("p_a", member=0),
+        synthetic_sp_fields("p_a", member=1),
+        synthetic_sp_fields("p_b", member=0),
+    )
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure={"sp": [{"parameter.variable": "p_a"}, {"parameter.variable": "p_b"}]})
+
+    assert ds["p_a"].dims == ("member", "values")
+    assert ds["p_b"].dims == ("values",)
+    check_ps_sp(ds, check_hybrid(ds, "level", A11, B11), sp="p_b")
+
+
+def test_xr_engine_hybrid_ps_dims_skip_to_next_variable():
+    # the first variable of the dataset that matches the condition has the wrong dimensions. The condition
+    # is also true for t, which has the level dimension
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("p_a", member=0),
+        synthetic_sp_fields("p_a", member=1),
+        synthetic_sp_fields("p_b", member=0),
+    )
+
+    with no_ps_warning():
+        ds = fl.to_xarray(surface_pressure={"sp": {"parameter.units": "K"}})
+
+    variables = list(ds.data_vars)
+    assert variables.index("p_a") < variables.index("p_b")
+    assert ds["p_a"].dims == ("member", "values")
+    assert ds["p_b"].dims == ("values",)
+    check_ps_sp(ds, check_hybrid(ds, "level", A11, B11), sp="p_b")
+
+
+def test_xr_engine_hybrid_ps_dims_nothing_matches():
+    # all the variables with the metadata have the wrong dimensions
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("lnsp", member=0),
+        synthetic_sp_fields("lnsp", member=1),
+        synthetic_sp_fields("sp", member=0),
+        synthetic_sp_fields("sp", member=1),
+    )
+
+    ds = to_xarray_missing_ps(fl)
+
+    check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("route", ["to_xarray", "open_dataset"])
+@pytest.mark.parametrize("value", [False, {}, []])
+def test_xr_engine_hybrid_ps_option_disabled(value, route):
+    # lnsp is in the file but it is not looked for, and there is no warning
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        ds = to_xarray_route(fl, route, surface_pressure=value)
+
+    assert not [r for r in records if issubclass(r.category, UserWarning) and "surface_pressure" in str(r.message)]
+    assert not ps_warnings(records)
+    assert sorted(ds.data_vars) == ["lnsp", "t"]
+    names = check_hybrid(ds, "level", A, B)
+    # the ps term refers to a variable that is not in the dataset
+    assert names["ps"] == "ps"
+    check_ps_missing(ds, names)
+    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+
+
+@pytest.mark.parametrize("route", ["to_xarray", "open_dataset"])
+@pytest.mark.parametrize("value", [False, {}, []])
+def test_xr_engine_hybrid_ps_option_disabled_name_used(value, route):
+    # no warning, and the free name is used for the ps term
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("ps"))
+
+    with no_ps_warning():
+        ds = to_xarray_route(fl, route, surface_pressure=value)
+
+    assert sorted(ds.data_vars) == ["ps", "t"]
+    names = check_hybrid(ds, "level", A11, B11)
+    assert names["ps"] == "ps_1"
+    check_ps_missing(ds, names)
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("route", ["to_xarray", "open_dataset"])
+def test_xr_engine_hybrid_ps_option_none_is_default(route):
+    fl = ml_fieldlist()
+    A, B = ml_coefficients(fl)
+
+    with no_ps_warning():
+        ds = to_xarray_route(fl, route, surface_pressure=None)
+
+    names = check_hybrid(ds, "level", A, B)
+    check_ps_lnsp(ds, names)
+
+
+@pytest.mark.parametrize("direct_backend", [True, False])
+@pytest.mark.parametrize("kind", ["lnsp", "sp"])
+def test_xr_engine_hybrid_ps_option_split_dims(kind, direct_backend):
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("my_ps", member=0),
+        synthetic_fields("t", member=1),
+        synthetic_sp_fields("my_ps", member=1),
+    )
+    value = {kind: [{"parameter.variable": "my_ps"}, {"parameter.variable": "other"}]}
+    ref = copy.deepcopy(value)
+
+    # the same value is used twice: it is not modified
+    for _ in range(2):
+        with no_ps_warning():
+            datasets, split_coords = fl.to_xarray(
+                split_dims="ensemble.member", surface_pressure=value, direct_backend=direct_backend
+            )
+
+        assert len(datasets) == 2
+        for ds in datasets:
+            assert ds["t"].dims == ("level", "values")
+            names = check_hybrid(ds, "level", A11, B11, ref_levels=range(1, 12))
+            if kind == "sp":
+                check_ps_sp(ds, names, sp="my_ps")
+            else:
+                check_ps_lnsp(ds, names, lnsp="my_ps")
+
+        assert value == ref
+
+
+@pytest.mark.parametrize("direct_backend", [True, False])
+def test_xr_engine_hybrid_ps_option_split_dims_not_found(direct_backend):
+    fl = combine(
+        synthetic_fields("t", member=0),
+        synthetic_sp_fields("my_ps", member=0),
+        synthetic_fields("t", member=1),
+        synthetic_sp_fields("my_ps", member=1),
+    )
+
+    # one warning for the level dimension of each dataset
+    with pytest.warns(UserWarning, match=MISSING_PS) as records:
+        datasets, split_coords = fl.to_xarray(
+            split_dims="ensemble.member",
+            surface_pressure={"sp": {"parameter.variable": "x"}},
+            direct_backend=direct_backend,
+        )
+    assert len(datasets) == 2
+    assert len(ps_warnings(records)) == 2
+    for ds in datasets:
+        check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+    # disabled: no warning
+    with no_ps_warning():
+        datasets, split_coords = fl.to_xarray(
+            split_dims="ensemble.member", surface_pressure=False, direct_backend=direct_backend
+        )
+    assert len(datasets) == 2
+    for ds in datasets:
+        check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
+
+
+@pytest.fixture
+def collected(monkeypatch):
+    """Record the outputs of collect_level_dims() (the metadata read from the first field of the variables)."""
+    from earthkit.data.xr_engine import builder
+
+    results = []
+    original = builder.collect_level_dims
+
+    def spy(*args, **kwargs):
+        r = original(*args, **kwargs)
+        results.append(r)
+        return r
+
+    monkeypatch.setattr(builder, "collect_level_dims", spy)
+    return results
+
+
+def test_xr_engine_hybrid_ps_metadata_collected(collected):
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp", standard_name=SP))
+
+    with no_ps_warning():
+        ds = fl.to_xarray(rename_variables={"t": "temperature", "sp": "surface_pressure"})
+
+    # the metadata of the first field of every variable (also the ones without a level dimension), with the keys
+    # of the default value, the names and the order of the dataset
+    assert len(collected) == 1
+    variables = collected[0].variables
+    assert [x.name for x in variables] == list(ds.data_vars)
+    assert {x.name: x.metadata for x in variables} == {
+        "temperature": {"metadata.paramId": None, "parameter.variable": "t", "parameter.standard_name": None},
+        "surface_pressure": {"metadata.paramId": None, "parameter.variable": "sp", "parameter.standard_name": SP},
+    }
+
+
+def test_xr_engine_hybrid_ps_metadata_collected_custom_keys(collected):
+    fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp"))
+
+    ds = fl.to_xarray(surface_pressure={"sp": [{"parameter.variable": "sp"}, {"parameter.units": "K", "foo": 1}]})
+
+    assert len(collected) == 1
+    variables = collected[0].variables
+    assert [x.name for x in variables] == list(ds.data_vars)
+    assert {x.name: x.metadata for x in variables} == {
+        "t": {"parameter.variable": "t", "parameter.units": "K", "foo": None},
+        "sp": {"parameter.variable": "sp", "parameter.units": "K", "foo": None},
+    }
+
+
+@pytest.mark.parametrize(
+    "fl,kwargs",
+    [
+        # the metadata is not read when there is no hybrid level dimension
+        (synthetic_fieldlist(level_type="pressure", levels=[300, 500, 700]), {}),
+        (synthetic_fieldlist(levels=[4]), {}),
+        # or when the surface pressure is not looked for
+        (synthetic_fieldlist(), {"surface_pressure": False}),
+        (synthetic_fieldlist(), {"surface_pressure": {}}),
+    ],
+)
+def test_xr_engine_hybrid_ps_metadata_not_collected(collected, fl, kwargs):
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore")
+        fl.to_xarray(**kwargs)
+
+    assert len(collected) == 1
+    assert collected[0].variables == []
+
+
 def test_xr_engine_hybrid_find_surface_pressure_ignore_dims():
     import xarray as xr
 
-    from earthkit.data.xr_engine.parametric import _find_surface_pressure
+    from earthkit.data.xr_engine.parametric import _find_surface_pressure, _VarMetadata
 
     ds = xr.Dataset({
         "t": (("step", "level", "level_type", "x"), np.zeros((2, 3, 1, 4))),
-        "sp_x": (("x",), np.zeros(4), {"standard_name": SP}),
-        "lnsp": (("step", "x"), np.zeros((2, 4)), {"standard_name": LNSP}),
-        "sp": (("step", "x"), np.zeros((2, 4)), {"standard_name": SP}),
+        "sp_x": (("x",), np.zeros(4)),
+        "lnsp": (("step", "x"), np.zeros((2, 4))),
+        "sp": (("step", "x"), np.zeros((2, 4))),
     })
+    variables = [
+        _VarMetadata("t", {"parameter.variable": "t"}),
+        _VarMetadata("sp_x", {"parameter.variable": "sp"}),
+        _VarMetadata("lnsp", {"parameter.variable": "lnsp"}),
+        _VarMetadata("sp", {"parameter.variable": "sp"}),
+    ]
+    surface_pressure = [("lnsp", [{"parameter.variable": "lnsp"}]), ("sp", [{"parameter.variable": "sp"}])]
     var_dims = [ds["t"].dims]
 
+    def find(var_dims, ignore_dims, surface_pressure=surface_pressure):
+        return _find_surface_pressure(ds, "level", var_dims, ignore_dims, variables, surface_pressure)
+
     # the level type dimension is only ignored when it is given
-    assert _find_surface_pressure(ds, "level", var_dims) is None
-    assert _find_surface_pressure(ds, "level", var_dims, ["level_type"]) == (LNSP, "lnsp")
-    assert _find_surface_pressure(ds, "level", var_dims, {"level_type", "other"}) == (LNSP, "lnsp")
+    assert find(var_dims, ()) is None
+    assert find(var_dims, ["level_type"]) == ("lnsp", "lnsp")
+    assert find(var_dims, {"level_type", "other"}) == ("lnsp", "lnsp")
     # the other dimensions are not ignored
-    assert _find_surface_pressure(ds, "level", var_dims, ["x"]) is None
-    assert _find_surface_pressure(ds, "level", var_dims, ["step", "level_type"]) == (SP, "sp_x")
+    assert find(var_dims, ["x"]) is None
+    # lnsp has the metadata of the first kind but not the dimensions, sp and sp_x have the metadata of the
+    # second kind but only sp_x has the dimensions
+    assert find(var_dims, ["step", "level_type"]) == ("sp", "sp_x")
 
     # the order of the dimensions matters
-    assert _find_surface_pressure(ds, "level", [("level", "x", "step", "level_type")], ["level_type"]) is None
+    assert find([("level", "x", "step", "level_type")], ["level_type"]) is None
 
     # the hybrid variables have different dimensions
-    var_dims = [("step", "level", "level_type", "x"), ("level", "level_type", "x")]
-    assert _find_surface_pressure(ds, "level", var_dims, ["level_type"]) is None
+    assert find([("step", "level", "level_type", "x"), ("level", "level_type", "x")], ["level_type"]) is None
+
+    # the order of the kinds is the one of the option
+    assert find(var_dims, ["level_type"], surface_pressure[::-1]) == ("sp", "sp")
+    # a variable that matches the metadata of the condition but not the dimensions is skipped: sp_x is before sp
+    assert find(var_dims, ["level_type"], surface_pressure[1:]) == ("sp", "sp")
+
+    # the conditions of a kind are tried in order, and all the keys of a condition must match
+    conditions = [{"parameter.variable": "sp", "metadata.paramId": 134}, {"parameter.variable": "lnsp"}]
+    assert find(var_dims, ["level_type"], [("sp", conditions)]) == ("sp", "lnsp")
+    assert find(var_dims, ["level_type"], [("sp", conditions[::-1])]) == ("sp", "lnsp")
+    assert find(var_dims, ["level_type"], [("sp", conditions[:1])]) is None
+    # a key that is missing in the metadata does not match
+    assert find(var_dims, ["level_type"], [("sp", [{"parameter.variable": "sp", "foo": None}])]) == ("sp", "sp")
+    assert find(var_dims, ["level_type"], [("sp", [{"parameter.variable": "sp", "foo": 1}])]) is None
+    # no condition
+    assert find(var_dims, ["level_type"], []) is None

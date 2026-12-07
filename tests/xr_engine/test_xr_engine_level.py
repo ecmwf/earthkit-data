@@ -47,7 +47,7 @@ _HYBRID_ETA_ATTRS = {
 def _to_xarray(ds_ek, levtype, **kwargs):
     if levtype == "hybrid":
         # hybrid levels with A/B and without a surface pressure variable
-        with pytest.warns(UserWarning, match="No variable with the standard_name 'surface_air_pressure'"):
+        with pytest.warns(UserWarning, match="No surface pressure variable found"):
             return ds_ek.to_xarray(**kwargs)
     return ds_ek.to_xarray(**kwargs)
 

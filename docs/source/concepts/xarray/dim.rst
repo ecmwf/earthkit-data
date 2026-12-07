@@ -247,7 +247,8 @@ formula and the bounds are added to the dataset as coordinates (not as data vari
    * - ``ps``
      - the dimensions of the logarithm of the surface pressure (e.g. ``latitude``, ``longitude`` or ``values``)
      - Surface pressure in Pa (``standard_name="surface_air_pressure"``), computed as ``exp(lnsp)``. It is only added when the
-       logarithm of the surface pressure is found in the dataset, see :ref:`xr_hybrid_level_ps`. Otherwise there is no ``ps`` coordinate.
+       variable with the logarithm of the surface pressure is found with the ``surface_pressure`` option, see :ref:`xr_hybrid_level_ps`.
+       Otherwise there is no ``ps`` coordinate.
 
 The coordinates are written as variables when the dataset is saved to netCDF, so the file describes the hybrid
 coordinate following CF through ``eta``. The ``ps`` term refers to a variable of the file when the surface pressure was found,
@@ -270,38 +271,92 @@ Surface pressure in the formula
 ~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
 
 The pressure on the full levels is ``p = ap + b * ps``. A field knows the A/B coefficients but not the surface pressure, so
-the ``ps`` term of ``formula_terms`` is filled from a surface pressure variable of the dataset. It is searched for in
+the ``ps`` term of ``formula_terms`` is filled from a surface pressure variable of the dataset. The variable is found with the
+``surface_pressure`` option, which describes it with conditions on the metadata of the input fields. The search is done in
 the dataset that has been built (after the variables and the dimensions were renamed or dropped), before the coordinates above are added.
-A data variable is a candidate when its ``standard_name`` attribute is
+The ``standard_name`` attribute and the names of the data variables of the dataset are not used.
 
-- ``"surface_air_pressure"``: the surface pressure (e.g. the GRIB parameter ``sp``)
-- ``"logarithm_of_surface_air_pressure"``: the logarithm of the surface pressure (e.g. the GRIB parameter ``lnsp``). It is not
-  a CF standard name yet (it will be proposed). earthkit-data sets it for the GRIB parameter ``lnsp`` (paramId 152) until ecCodes
-  provides it, so every dataset generated from GRIB data with ``lnsp`` has this ``standard_name`` attribute on that variable,
-  also when it has no hybrid levels.
+``surface_pressure`` is a profile key. It can be specified as a keyword argument of ``to_xarray()`` and of
+``xarray.open_dataset(..., engine="earthkit")``. Its value is a dict with the optional keys
 
-The name of the variable or the metadata key ``parameter.variable`` are never used. A candidate matches when its dimensions are
-those of every hybrid level variable without the level dimension (in the same order), e.g. ``(latitude, longitude)`` for
-``t(level, latitude, longitude)``. When both kinds of candidates match, the logarithm is preferred. When several variables have the same
-standard name, the first one in the dataset is used.
+- ``"lnsp"``: the conditions for the variable with the logarithm of the surface pressure (e.g. the GRIB parameter ``lnsp``)
+- ``"sp"``: the conditions for the variable with the surface pressure (e.g. the GRIB parameter ``sp``)
+
+The value of each key is a dict or a list of dicts. A dict is a set of ``metadata key: value`` conditions, all of which must be met (AND).
+The items of a list are alternatives (OR). The metadata keys are the ones available for the fields, e.g. ``metadata.paramId`` or ``parameter.variable``.
+The default value is defined in the profiles (the same for all the built-in profiles):
+
+.. code-block:: yaml
+
+    surface_pressure:
+      lnsp:
+        - metadata.paramId: 152
+        - parameter.variable: lnsp
+      sp:
+        - parameter.standard_name: surface_air_pressure
+        - metadata.paramId: 134
+        - parameter.variable: sp
+
+Here ``parameter.standard_name`` is the metadata of the field, not the attribute of the Xarray variable. earthkit-data does not set a
+standard name for the GRIB parameter ``lnsp`` (``parameter.standard_name`` is None, since ecCodes has no CF standard name for it),
+so by default it is recognised by its paramId or by ``parameter.variable``.
+
+The value of the option is used in the following way:
+
+- A value replaces the default as a whole, it is not merged with it. For example ``{"sp": ...}`` looks only for an ``sp`` variable and
+  ``lnsp`` is not looked for any more.
+- ``False``, ``{}`` and ``[]`` disable the search: the ``ps`` term refers to a variable that is not in the dataset (see below) and
+  no warning is emitted.
+- ``None``, or not specifying the option, means the default value.
+- An invalid value (e.g. a key other than ``"lnsp"`` and ``"sp"``, or a condition that is not a non-empty dict with ``str`` keys)
+  raises a ``ValueError``.
+
+The search is done in this order: the keys of the dict (``"lnsp"`` comes first in the default), then the conditions of the key
+(in the order of the list), then the data variables in the order they have in the dataset. The first variable that matches wins.
+A variable matches a condition when both of the following are true:
+
+- the first input field of the variable has the value given in the condition for each of the keys. Only the first field is looked
+  at, the other fields of the variable are not checked. The values are compared for equality (``==``), so use scalar values
+  (numbers or strings). A key that is missing from the field reads as ``None``: it only matches the condition value ``None``.
+- the dimensions of the variable are those of every hybrid level variable without the level dimension and without the level type
+  dimension (in the same order), e.g. ``(latitude, longitude)`` for ``t(level, latitude, longitude)``.
+
+A variable that matches the condition but not the dimensions is skipped, and the search goes on with the next variable, the next
+condition and the next key.
+
+.. code-block:: python
+
+    # only look for the surface pressure (not for its logarithm), which is identified by its paramId
+    ds = fl.to_xarray(surface_pressure={"sp": {"metadata.paramId": 134}})
+
+    # the conditions in a dict must all be met, the items in a list are alternatives
+    ds = fl.to_xarray(
+        surface_pressure={
+            "lnsp": {"parameter.variable": "lnsp"},
+            "sp": [{"parameter.variable": "psurf"}, {"parameter.variable": "sp", "parameter.units": "Pa"}],
+        }
+    )
+
+    # do not look for the surface pressure
+    ds = fl.to_xarray(surface_pressure=False)
 
 .. list-table:: The ``ps`` term
    :header-rows: 1
 
-   * - Matching variable
+   * - Key of the matching variable
      - ``ps`` term
      - Added to the dataset
-   * - ``surface_air_pressure``
+   * - ``"sp"``
      - the name of the variable
      - Nothing. The variable stays a data variable and a field.
-   * - ``logarithm_of_surface_air_pressure``
+   * - ``"lnsp"``
      - ``ps``
      - The new coordinate ``ps`` = ``exp(lnsp)``.
-   * - none
+   * - none (or the search is disabled)
      - ``ps`` (or the next free name)
      - Nothing: the term refers to a variable that is not in the dataset (see below).
 
-When the logarithm of the surface pressure is found, the new coordinate ``ps`` has the dimensions and the data type of the logarithm and the attributes
+When the variable with the logarithm of the surface pressure is found, the new coordinate ``ps`` has the dimensions and the data type of the logarithm and the attributes
 ``standard_name="surface_air_pressure"``, ``units="Pa"``, ``long_name="surface air pressure"`` and ``comment="computed as exp(<name of lnsp>)"``.
 The logarithm itself is unchanged. As ``ps`` is a coordinate, ``ds.earthkit.to_fieldlist()`` does not get an extra field. It follows ``lazy_load``:
 
@@ -312,19 +367,16 @@ If the name ``ps`` is already used in the dataset (by a variable, a coordinate o
 both for the coordinate and for the term.
 
 When there is no matching variable, no ``ps`` variable is created. The ``ps`` term then refers to a variable that is not in the dataset, so the
-parametric coordinate is not fully CF-compliant, and a ``UserWarning`` is emitted for each hybrid level dimension. To make the formula usable assign a
-variable with the name given by the ``ps`` term, e.g. the surface pressure in Pa on the horizontal dimensions of the data.
+parametric coordinate is not fully CF-compliant, and a ``UserWarning`` that mentions the ``surface_pressure`` option is emitted for each hybrid level dimension.
+No warning is emitted when the search is disabled (``surface_pressure=False``, ``{}`` or ``[]``), the ``ps`` term is the same as when no variable matches.
+To make the formula usable assign a variable with the name given by the ``ps`` term, e.g. the surface pressure in Pa on the horizontal dimensions of the data.
 
 .. code-block:: python
 
-    import warnings
-
     from earthkit.data.field.cf import parse_formula_terms
 
-    with warnings.catch_warnings():
-        # no sp or lnsp: UserWarning about the missing surface pressure
-        warnings.simplefilter("ignore", UserWarning)
-        ds = fl.to_xarray()
+    # the data has no surface pressure variable: do not look for it (no UserWarning)
+    ds = fl.to_xarray(surface_pressure=False)
 
     # the name of the variable the ps term refers to
     ps_name = parse_formula_terms(ds["eta"].attrs["formula_terms"])["ps"]
@@ -338,8 +390,9 @@ The matching has the following limits:
 - The surface pressure is matched by dimensions only, not by the values of the coordinates. A dimension that has a single value is squeezed
   (see :ref:`xr_squeeze_and_ensure_dims`) and leaves no coordinate, so it is not compared: for example ``t`` of one ensemble member and ``sp`` of
   another single member have the same dimensions and match.
-- The ``standard_name`` attribute must be available on the data variables. This is the case for the ``"earthkit"``, ``"grib"`` and ``"mars"`` profiles. A custom ``variable_attrs``
-  without the standard name or renaming it with ``rename_attrs`` turns the detection off, and the surface pressure is reported as missing.
+- The conditions are checked on the first field of the variable, as read from the input, so the keys defined by ``remapping`` are not available
+  and ``parameter.variable`` is the name before ``rename_variables`` is applied. The search does not depend on the names of the variables or on their attributes
+  in the dataset, so ``rename_variables``, ``variable_key``, ``variable_attrs`` and ``rename_attrs`` have no effect on it.
 - When the dataset is split (see ``split_dims``) the surface pressure can end up in another dataset than the hybrid level variables. The dataset
   with the hybrid levels then has no surface pressure and the warning is emitted for it.
 - A surface pressure on another grid than the hybrid level variables is an error when the dataset is generated, as for any other variables on different grids.
