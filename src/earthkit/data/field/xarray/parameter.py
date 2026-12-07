@@ -10,12 +10,13 @@
 import logging
 
 from earthkit.data.field.component.parameter import create_parameter
+from earthkit.data.field.handler.core import RestoresComponentState
 from earthkit.data.field.handler.parameter import ParameterFieldComponentHandler
 
 LOG = logging.getLogger(__name__)
 
 
-class XArrayParameter(ParameterFieldComponentHandler):
+class XArrayParameter(RestoresComponentState, ParameterFieldComponentHandler):
     """A class to represent a parameter in an xarray dataset."""
 
     def __init__(self, owner, selection=None) -> None:

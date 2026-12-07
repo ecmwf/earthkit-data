@@ -301,3 +301,19 @@ class SimpleFieldComponentHandler(FieldComponentHandler):
 
     def __setstate__(self, state) -> None:
         self.__init__(component=state["component"])
+
+
+class RestoresComponentState:
+    """Mixin restoring a pickled handler from its component alone.
+
+    :class:`SimpleFieldComponentHandler` re-creates a handler it has unpickled
+    by calling ``self.__init__(component=...)``, which answers only when that
+    init takes the component as it is. Handlers whose init builds the component
+    from other arguments — a variable and its selection, say, as the xarray
+    handlers' do — cannot replay it once those are gone, while the component in
+    the state is already the one that was built from them. Mixing this class in
+    before such a handler puts that component back in place instead.
+    """
+
+    def __setstate__(self, state: dict) -> None:
+        self._component = state["component"]

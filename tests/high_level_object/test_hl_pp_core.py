@@ -25,3 +25,7 @@ def test_hl_pp_file():
 
     a = ds.to_xarray()
     assert "air_temperature" in a.data_vars
+
+    # also check the data itself to guard against a damaged example file
+    assert a["air_temperature"].shape == (73, 96)
+    assert a["air_temperature"].values.astype("float64").mean() == pytest.approx(279.94516760682404, abs=1e-6)

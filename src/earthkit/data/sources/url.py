@@ -18,7 +18,7 @@ from earthkit.data.core.statistics import record_statistics
 from earthkit.data.utils.parts import PathAndParts
 from earthkit.data.utils.progbar import progress_bar
 
-from .file import FileSource
+from .file import FileSource, _with_skip_unknown_warning
 
 LOG = logging.getLogger(__name__)
 
@@ -173,9 +173,10 @@ class UrlBase(FileSource):
         stream=False,
         auth=None,
         session=None,
+        skip_unknown_warning=False,
         **kwargs,
     ):
-        super().__init__(filter=filter, merger=merger)
+        super().__init__(filter=filter, merger=merger, skip_unknown_warning=skip_unknown_warning)
 
         from earthkit.data.utils.url import UrlSpec, UrlSpecItem
 
@@ -286,6 +287,7 @@ class Url(UrlBase):
             from earthkit.data.sources.utils import _mutate_source
 
             url, kwargs = self.ecfs_source
+            # kwargs is what Url.__init__() received, so it still holds skip_unknown_warning
             return _mutate_source(ECFSRetriever(url, **kwargs))
 
         if self.split and len(self.url_spec) > 1:
@@ -296,6 +298,7 @@ class Url(UrlBase):
                 filter=self.filter,
                 merger=self.merger,
                 force=self.force,
+                skip_unknown_warning=self.skip_unknown_warning,
             )
 
         if self.stream:
@@ -306,7 +309,8 @@ class Url(UrlBase):
 
             from .stream import make_stream_source_from_other
 
-            return make_stream_source_from_other(s, **self._kwargs)
+            kwargs = _with_skip_unknown_warning(self._kwargs, self.skip_unknown_warning)
+            return make_stream_source_from_other(s, **kwargs)
 
         return super().mutate()
 

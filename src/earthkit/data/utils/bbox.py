@@ -7,15 +7,55 @@
 # nor does it submit to any jurisdiction.
 #
 
+import math
+
 
 def _normalise(lon, minimum):
-    while lon < minimum:
-        lon += 360
+    r"""Shift ``lon`` by multiples of 360 into ``[minimum, minimum + 360)``.
 
-    while lon >= minimum + 360:
-        lon -= 360
+    The result is the one the loop of shifts this replaces gives for every
+    finite value it terminates on, but computed in constant time: a step of
+    360 does not change a float as large as the netCDF fill value 9.97e36
+    (360 is far below the spacing of the floats around it) and cannot bound an
+    infinity, so that loop never ended for those values. A NaN ``lon`` and the
+    infinities, which have no normalised value, return NaN.
+    """
+    if minimum <= lon < minimum + 360.0:
+        # in the range already, exactly as the loop would have left it
+        return lon
 
-    return lon
+    if math.isnan(lon):
+        # the value itself, and not a fresh NaN: a box of NaNs (see
+        # BoundingBox.make_invalid) is then made of one and the same NaN
+        # object, which the tuple equality of its values compares by identity
+        return float(lon)
+
+    if not math.isfinite(lon) or not math.isfinite(minimum):
+        # an infinity, of the lon or of the minimum it should be shifted into
+        # the range of (a west which itself had no normalised value): no
+        # normalised longitude exists
+        return float("nan")
+
+    # the multiple of 360 which shifts lon into the range: for a finite lon
+    # this quotient is exact or off by one, so the shift leaves the result in
+    # the range or one step outside it (and for a lon so large that the
+    # quotient is far from exact, several steps outside it)
+    shifted = lon - 360.0 * math.floor((lon - minimum) / 360.0)
+
+    if shifted < minimum:
+        shifted += 360.0
+    elif shifted >= minimum + 360.0:
+        shifted -= 360.0
+
+    if not minimum <= shifted < minimum + 360.0:
+        # the quotient missed by more than one step: the loop hung on values
+        # like this one. The float remainder is exact and puts lon in the
+        # range modulo 360, where only the shift back can round
+        shifted = (lon - minimum) % 360.0 + minimum
+        if shifted >= minimum + 360.0:
+            shifted -= 360.0
+
+    return shifted
 
 
 class BoundingBox:

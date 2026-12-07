@@ -58,6 +58,10 @@ class DirectoryReader(Reader):
                 if filter(full):
                     self._content.append(full)
 
+    @property
+    def skip_unknown_warning(self):
+        return getattr(self.source, "skip_unknown_warning", False)
+
     def mutate(self):
         return self
 
@@ -74,7 +78,10 @@ class DirectoryReader(Reader):
 
             return _mutate_source(ZarrSource(self.path))
 
-        from earthkit.data.sources.file import File
+        from earthkit.data.sources.file import File, _with_skip_unknown_warning
+
+        # the source may also carry the flag in the keyword arguments it forwards to us
+        kwargs = _with_skip_unknown_warning(self._source_kwargs, self.skip_unknown_warning)
 
         if len(self._content) == 1:
             return _mutate_source(
@@ -84,7 +91,7 @@ class DirectoryReader(Reader):
                     merger=self.merger,
                     stream=self.stream,
                     parts=self.parts,
-                    **self._source_kwargs,
+                    **kwargs,
                 )
             )
 
@@ -100,7 +107,7 @@ class DirectoryReader(Reader):
                             merger=self.merger,
                             stream=self.stream,
                             parts=self.parts,
-                            **self._source_kwargs,
+                            **kwargs,
                         )
                     )
                     for path in sorted(self._content)

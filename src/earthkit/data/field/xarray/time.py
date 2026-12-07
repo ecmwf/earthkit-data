@@ -11,6 +11,7 @@
 from typing import Any
 
 from earthkit.data.field.component.time import create_time
+from earthkit.data.field.handler.core import RestoresComponentState
 from earthkit.data.field.handler.time import TimeFieldComponentHandler
 from earthkit.data.readers.xarray.coordinates import extract_single_value, is_scalar
 
@@ -28,7 +29,7 @@ def from_xarray(owner, selection):
     return owner.time.spec(_coords)
 
 
-class XArrayTimeHandler(TimeFieldComponentHandler):
+class XArrayTimeHandler(RestoresComponentState, TimeFieldComponentHandler):
     def __init__(self, owner: Any, selection: Any) -> None:
         self.owner = owner
         self.selection = selection

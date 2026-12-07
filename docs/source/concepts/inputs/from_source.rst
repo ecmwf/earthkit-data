@@ -53,10 +53,14 @@ from_source
       - retrieve data from the `Copernicus Atmosphere Data Store <https://ads.atmosphere.copernicus.eu/>`_ (ADS)
     * - :ref:`data-sources-cds`
       - retrieve data from the `Copernicus Climate Data Store <https://cds.climate.copernicus.eu/>`_ (CDS)
+    * - :ref:`data-sources-cmems`
+      - retrieve data from the `Copernicus Marine Service <https://marine.copernicus.eu/>`_ (CMEMS)
     * - :ref:`data-sources-ecfs`
       - retrieve data from the ECMWF `ECFS File Storage system <https://confluence.ecmwf.int/display/UDOC/ECFS+user+documentation>`_
     * - :ref:`data-sources-eod`
       - retrieve `ECMWF open data <https://www.ecmwf.int/en/forecasts/datasets/open-data>`_
+    * - :ref:`data-sources-ewds`
+      - retrieve data from the `CEMS Early Warning Data Store <https://ewds.climate.copernicus.eu/>`_ (EWDS)
     * - :ref:`data-sources-fdb`
       - retrieve data from the `Fields DataBase <https://fields-database.readthedocs.io/en/latest/>`_ (FDB)
     * - :ref:`data-sources-gribjump`
@@ -107,6 +111,7 @@ file
   :param merger: When None, an attempt is made to merge multiple inputs by their classes (using the nearest common class). When False, no merging is attempted (available from *version 1.3*). Otherwise ``merger`` specifies a custom merger (see details :ref:`here <mergers-details>`), which is used in a lazy way when conversion to fieldlst, Xarray or pandas is requested. For further details about the merging process consult the :ref:`mergers` section.
   :type merger: None, False, object, callable, str, or tuple
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Directories and archives are supported. Stream based access is only available for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`. *New in version 0.11.0*
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
 
 
   The ``path`` can be used in a flexible way:
@@ -217,7 +222,7 @@ hive_partitioning=True
 
     When ``hive_partitioning`` is ``True``, the ``pattern`` defines a Hive partitioning with each pattern parameter interpreted as a metadata key. The returned object is a :py:class:`~earthkit.data.data.hive.HiveFilePatternData` and has a limited scope, we need to call its :py:func:`~earthkit.data.data.hive.HiveFilePatternData.to_fieldlist` method with the filter conditions to extract the data as a fieldlist.
 
-    The extraction to fieldlist is done in two steps. First, a filesystem scan is performed to find all the files matching the filter conditions. For this check only the keys appearing in the hive pattern definition are used and only the file paths are inspected, the files themselves are not opened. The matching files are loaded into a FieldList. Second, if there are other keys in the filter conditions that are not part of the hive pattern definition, then :py:func:`earthkit.earthkit.data.core.fieldlist.FieldList.sel` is called on the FieldList with these keys as filter conditions. This produces the final FieldList.
+    The extraction to fieldlist is done in two steps. First, a filesystem scan is performed to find all the files matching the filter conditions. For this check only the keys appearing in the hive pattern definition are used and only the file paths are inspected, the files themselves are not opened. The matching files are loaded into a FieldList. Second, if there are other keys in the filter conditions that are not part of the hive pattern definition, then :py:meth:`~earthkit.data.core.fieldlist.FieldList.sel` is called on the FieldList with these keys as filter conditions. This produces the final FieldList.
 
     This approach allows for enormous optimisation, since, depending on the pattern, no files need to be opened to extract their metadata. Another advantage is that during the scan entire file system branches can be skipped based simply on inspecting the actual file path.
 
@@ -301,6 +306,7 @@ url
   :param filter: A filter passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param merger: A merger passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param bool split: If ``True`` and multiple URLs are provided, each URL is downloaded into its own target file instead of merging all the URLs into a single target file. Has no effect when a single URL is given. Cannot be used together with ``stream=True``. Default is ``False``. *New in version 1.3.0*
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
   :param dict \*\*kwargs: Other keyword arguments.
 
   .. code-block:: python
@@ -399,6 +405,7 @@ sample
 
   :param name_or_path: Input file name(s) or relative path(s) to the root of the remote storage folder.
   :type name_or_path: str, list, tuple
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``False``. *New in version 1.4.0*
 
   .. code-block:: python
 
@@ -425,6 +432,7 @@ stream
 
   :param stream: The stream(s)
   :type stream: stream, list, tuple
+  :param bool skip_unknown_warning: If ``True``, the warning stating that stream data has an unknown type and no reader is available for it is not logged. Applies to each stream when a list of streams is specified. Streams that cannot be read are still skipped, they just do not generate a warning. Default is ``False``. *New in version 1.4.0*
 
   In the examples below, for simplicity, we create a file stream from a GRIB file. By default :ref:`from_source() <data-sources-stream>` returns an object that can only be used as an iterator.
 
@@ -594,7 +602,7 @@ multi
 ads
 ---
 
-.. py:function:: from_source("ads", dataset, *args, request=None, **kwargs)
+.. py:function:: from_source("ads", dataset, *args, request=None, prompt=True, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Atmosphere Data Store`_ (ADS).
@@ -603,10 +611,11 @@ ads
 
   :param str dataset: The name of the ADS dataset
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.adsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.adsapirc`` does not exist.
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
@@ -618,9 +627,12 @@ ads
 
   .. note::
 
-    Currently, for accessing ADS earthkit-data requires the credentials for cdsapi_ to be stored in the RC file ``~/.adsapirc``.
+    The credentials used to access ADS are stored in the RC file ``~/.adsapirc``. This file name is an earthkit-data convention used to keep the ADS configuration apart from the one stored in ``~/.cdsapirc``: the default RC file of cdsapi_ can hold only a single service definition (one ``url`` and ``key``). Otherwise ``~/.adsapirc`` has the same content format as ``~/.cdsapirc``. However, cdsapi_ itself does not know this file name, so the ADS source neither reads ``~/.cdsapirc`` nor uses the environment variables of cdsapi_ (``CDSAPI_RC``, ``CDSAPI_URL`` and ``CDSAPI_KEY``).
 
-    When no ``~/.adsapirc`` RC file exists a prompt will appear to specify the credentials for cdsapi_ and write them into ``~/.adsapirc``.
+  .. note::
+
+    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's ADS web page.
+    Retrievals for datasets with an unaccepted licence are rejected.
 
 
   The following example retrieves CAMS global reanalysis GRIB data for 2 parameters:
@@ -663,15 +675,15 @@ cds
 
   :param str dataset: The name of the CDS dataset
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for cdsapi_ and write them into the default RC file ``~/.cdsapirc``. The prompt only appears when:
 
     - no cdsapi_ RC file exists at the default location ``~/.cdsapirc``
     - no cdsapi_ RC file exists at the location specified via the ``CDSAPI_RC`` environment variable
     - no credentials specified via the ``CDSAPI_URL`` and ``CDSAPI_KEY`` environment variables
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
@@ -706,6 +718,82 @@ cds
       - :ref:`/tutorials/source/cds.ipynb`
 
 
+.. _data-sources-cmems:
+
+cmems
+-----
+
+.. py:function:: from_source("cmems", dataset, *, request, prompt=True)
+  :noindex:
+
+  Retrieve data from the `Copernicus Marine Service`_ (CMEMS).
+
+  The retrieval is performed using the copernicusmarine_ package. Only dataset subsetting is supported: the requested
+  subset is retrieved as a NetCDF (default) or CSV file and stored in the :ref:`cache <caching>`.
+
+  :param str dataset: The ID of the Copernicus Marine dataset.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. It contains the subsetting options
+          and the ``file_format`` option, which controls the format of the retrieved data (see below).
+  :type request: dict, list/tuple of dicts
+  :param bool prompt: when True (default), ask the user to provide the credentials when they are not available. See
+          the credentials note below.
+
+  The request is passed to the ``subset`` function of the copernicusmarine_ package. The full list of options can be
+  found in the `Copernicus Marine Toolbox documentation`_.
+
+  The format of the retrieved data is selected by the ``file_format`` option of the request. It can be ``"netcdf"``
+  (default) or ``"csv"``. NetCDF data can be loaded into Xarray with ``to_xarray()``, while CSV data can be loaded
+  into Pandas with ``to_pandas()``. It is part of the request, so the same request in a different format is cached
+  separately. Credentials are never stored in the cache.
+
+  The example below retrieves the potential water temperature (``thetao``) for a small area of the IBI
+  (Iberia-Biscay-Ireland) Multiyear reanalysis dataset, containing monthly mean physical variables. The retrieved
+  NetCDF data can be converted to an :py:class:`xarray.Dataset` with ``to_xarray()``:
+
+  .. code-block:: python
+
+      import earthkit.data as ekd
+
+      request = dict(
+          variables=["thetao"],
+          minimum_longitude=-10,
+          maximum_longitude=-9,
+          minimum_latitude=40,
+          maximum_latitude=41,
+          start_datetime="2020-01-01",
+          end_datetime="2020-01-01T23:59:59",
+          minimum_depth=0,
+          maximum_depth=1,
+      )
+
+      d = ekd.from_source("cmems", "cmems_mod_ibi_phy-temp_my_0.027deg_P1M-m", request=request)
+      ds = d.to_xarray()
+
+  The same request in CSV format, using the ``file_format`` option of the request. The retrieved CSV data can be
+  loaded into a :py:class:`pandas.DataFrame` with ``to_pandas()``:
+
+  .. code-block:: python
+
+      d = ekd.from_source(
+          "cmems",
+          "cmems_mod_ibi_phy-temp_my_0.027deg_P1M-m",
+          request=dict(request, file_format="csv"),
+      )
+      df = d.to_pandas()
+
+  Data retrieved from the CMEMS is stored in the :ref:`cache <caching>`.
+
+  .. note::
+
+    Accessing Copernicus Marine data requires a (free) account. The credentials must be available in the ``COPERNICUSMARINE_SERVICE_USERNAME`` and ``COPERNICUSMARINE_SERVICE_PASSWORD`` environment variables or in the default credentials file ``~/.copernicusmarine/.copernicusmarine-credentials``, which can be created with the ``copernicusmarine login`` command. When they cannot be found and ``prompt`` is True (default), the user is asked for the username and password, which are then stored in the default credentials file. With ``prompt=False`` no question is asked and an error is raised. Credentials are never stored in the cache.
+
+  To access data from the CMEMS you will need to register. The process is described `here <https://help.marine.copernicus.eu/en/>`__. For more information, see the `Copernicus Marine Service`_ website.
+
+  Further examples:
+
+      - :ref:`/tutorials/source/cmems.ipynb`
+
+
 .. _data-sources-ecfs:
 
 ecfs
@@ -720,6 +808,7 @@ ecfs
     This service is only available at ECMWF.
 
   :param str path: The path to read. It must start with ``ec:`` followed by the path to the file to retrieve.
+  :param bool skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``False``. *New in version 1.4.0*
   :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`file source <data-sources-file>` that reads the retrieved data.
 
 
@@ -737,7 +826,7 @@ ecmwf-open-data
 
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
           a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. This is the recommended way to specify the request. *New in version 0.18.0*
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param str source: Either the name of the server to contact or a fully qualified URL. Possible values are "ecmwf" to access ECMWF's servers, or "azure" to access data hosted on Microsoft's Azure. Default is "ecmwf".
   :param str model: Name of the model that produced the data. Use "ifs" for the physics-driven model and "aifs" for the data-driven model. Please note that "aifs" is currently experimental and only produces a small subset of fields. Default is "ifs".
@@ -784,6 +873,67 @@ ecmwf-open-data
       - :ref:`/tutorials/source/ecmwf_open_data.ipynb`
 
 
+.. _data-sources-ewds:
+
+ewds
+----
+
+.. py:function:: from_source("ewds", dataset, *, request, prompt=True)
+  :noindex:
+
+  *New in version 1.4.0*
+
+  Retrieve data from the `CEMS Early Warning Data Store`_ (EWDS).
+
+  The retrieval is performed using the cdsapi_ package.
+
+  :param str dataset: The name of the EWDS dataset
+  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. It may contain the :ref:`split_on <split_on>` key. This argument is required and can only be specified by keyword, i.e. the request cannot be given as positional arguments or as separate keyword arguments.
+  :type request: dict, list/tuple of dicts
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.ewdsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.ewdsapirc`` does not exist.
+
+  The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
+  also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Note that the output format is
+  specified with the ``data_format`` request key instead of ``format``.
+
+  .. note::
+
+    The credentials used to access EWDS are stored in the RC file ``~/.ewdsapirc``. This file name is an earthkit-data convention used to keep the EWDS configuration apart from the one stored in ``~/.cdsapirc``: the default RC file of cdsapi_ can hold only a single service definition (one ``url`` and ``key``). Otherwise ``~/.ewdsapirc`` has the same content format as ``~/.cdsapirc``. However, cdsapi_ itself does not know this file name, so the EWDS source neither reads ``~/.cdsapirc`` nor uses the environment variables of cdsapi_ (``CDSAPI_RC``, ``CDSAPI_URL`` and ``CDSAPI_KEY``).
+
+  .. note::
+
+    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's EWDS web page.
+    Retrievals for datasets with an unaccepted licence are rejected.
+
+  The following example retrieves fire weather index data from the ``cems-fire-seasonal`` dataset in GRIB format:
+
+  .. code-block:: python
+
+      import earthkit.data as ekd
+
+      d = ekd.from_source(
+          "ewds",
+          "cems-fire-seasonal",
+          request=dict(
+              variable="fire_weather_index",
+              release_version="5",
+              year="1991",
+              month="09",
+              day="01",
+              leadtime_hour="12",
+              data_format="grib",
+          ),
+      )
+
+  Data downloaded from the EWDS is stored in the :ref:`cache <caching>`.
+
+  To access data from the EWDS, you will need to register and retrieve an access token. The process is described `here <https://ewds.climate.copernicus.eu/how-to-api>`__.
+
+  Further examples:
+
+      - :ref:`/tutorials/source/ewds.ipynb`
+
+
 .. _data-sources-fdb:
 
 fdb
@@ -797,11 +947,11 @@ fdb
   ``FDB`` is a domain-specific object store developed at ECMWF for storing, indexing and retrieving GRIB data. Earthkit-data uses the `pyfdb <https://pyfdb.readthedocs.io/en/latest>`_ package to retrieve data from FDB.
 
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries, but current only one request is supported.
+          a list/tuple of dictionaries, but current only one request is supported. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
   :param dict,str config: The FDB configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 0.11.0*
   :param dict,str user_config: The FDB user configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 1.2.0*
   :param dict,str userconfig: Deprecated alias for ``user_config`` and will be removed in a future release. When both ``user_config`` and ``userconfig`` are provided a ValueError is raised. *Deprecated in version 1.2.0*
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests, but current only one request is supported. *New in version 0.18.0*
+  :param request: Specify the request as a dictionary or a list/tuple of dicts, but current only one request is supported. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
   :param bool lazy: If ``True``, the data is read in a lazy way. This means the following:
@@ -813,7 +963,7 @@ fdb
     - the resulting :py:class:`FieldList` always retrieves one GRIB field as a reference and stores it in memory throughout the lifetime of the :py:class:`FieldList`. This is managed internally.
 
     When ``lazy=True`` the ``stream`` option is ignored. Please note that this is an **experimental** feature. *New in version 0.14.0*
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
@@ -976,8 +1126,8 @@ mars
   Retrieve data from the ECMWF `MARS <https://confluence.ecmwf.int/display/UDOC/MARS+user+documentation>`_ (Meteorological Archival and Retrieval System)  archive.
 
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for `web API`_ and write them into the default RC file ``~/.ecmwfapirc``. The prompt only appears when:
 
@@ -1011,7 +1161,7 @@ mars
       - dict specifying the "stdout" or/and the "stderr" kwargs for Pythons's ``subrocess.run()`` method
 
   :type log: str, None, callable, dict
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
 
@@ -1080,14 +1230,14 @@ polytope
   The retrieval is performed using the polytope-client_ package.
 
   :param str collection: The name of the polytope collection
-  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or a list/tuple of dictionaries
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
   :param str address: Specify the address of the polytope service
   :param str user_email: Specify the user email credential. Must be used together with ``user_key``. This is an alternative to using the ``POLYTOPE_USER_EMAIL`` environment variable. *New in version 0.7.0*
   :param str user_key: Specify the user key credential. Must be used together with ``user_email``. This is an alternative to using the ``POLYTOPE_USER_KEY`` environment variable. *New in version 0.7.0*
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
-  :param dict \*\*kwargs: Other keyword arguments, these can include options passed to the polytope-client_
+  :param dict \*\*kwargs: Other keyword arguments, these can include options passed to the polytope-client_. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   The following logic is applied to build the **requests**:
 
@@ -1287,15 +1437,15 @@ wekeo
 
   :param str dataset: The name of the WEkEO dataset
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for hda_ and write them into the default RC file ``~/.hdarc``. The prompt only appears when:
 
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
 
@@ -1341,15 +1491,15 @@ wekeo-cds
 
   :param str dataset: The name of the WEkEO dataset
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in  version 0.18.0*
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for hda_ and write them into the default RC file ``~/.hdarc``. The prompt only appears when:
 
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
-  :param dict \*\*kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
 
@@ -1414,6 +1564,8 @@ zenodo
 .. py:function:: from_source("zenodo", identifier, filter=None, **kwargs)
   :noindex:
 
+  *New in version 1.4.0*
+
   `Zenodo <https://zenodo.org/>`_ is an open repository for research data and related information.
   The ``zenodo`` source provides access to files attached to a Zenodo record via the Zenodo API.
 
@@ -1421,7 +1573,7 @@ zenodo
   :type identifier: int, str
   :param filter: the files to select from the record. Accepts a glob pattern that is matched against the file names in the record, a callable or an explicit list of file names to select. A callable is called with each file name in the record and should return a boolean. By default, all files in the record are selected.
   :type filter: str, callable, sequence of str, None
-  :param dict **kwargs: other keyword arguments passed to the :ref:`url <data-sources-url>` source.
+  :param dict \*\*kwargs: other keyword arguments passed to the :ref:`url <data-sources-url>` source.
 
 
 .. _MARS catalog: https://apps.ecmwf.int/archive-catalogue/
@@ -1430,7 +1582,11 @@ zenodo
 
 .. _Copernicus Climate Data Store: https://cds.climate.copernicus.eu/
 .. _Copernicus Atmosphere Data Store: https://ads.atmosphere.copernicus.eu/
+.. _CEMS Early Warning Data Store: https://ewds.climate.copernicus.eu/
 .. _cdsapi: https://pypi.org/project/cdsapi/
+.. _Copernicus Marine Service: https://marine.copernicus.eu/
+.. _copernicusmarine: https://pypi.org/project/copernicusmarine/
+.. _Copernicus Marine Toolbox documentation: https://copernicusmarine.readthedocs.io/
 .. _CDS_knowledge base: https://confluence.ecmwf.int/pages/viewpage.action?pageId=151530614
 .. _ADS_knowledge base: https://confluence.ecmwf.int/pages/viewpage.action?pageId=151530675
 

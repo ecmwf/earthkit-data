@@ -1,3 +1,6 @@
+# Binary PP files: identify tags *.pp as Puppet text, so the text hooks
+# (trailing-whitespace, end-of-file-fixer, mixed-line-ending) would corrupt them.
+exclude: \.pp$
 repos:
 - repo: https://github.com/pre-commit/pre-commit-hooks
   rev: v6.0.0
@@ -32,6 +35,8 @@ repos:
   hooks:
   - id: pretty-format-yaml
     args: [--autofix, --preserve-quotes]
+    # Written by the ci-infrastructure regenerator, which would undo the formatting.
+    exclude: ^\.github/workflows/(ci|ci-fork|cross-repo-trigger.*|trigger-downstream.*|pr-label-.*|pr-sync-branch|retry-nightly)\.yml$
   - id: pretty-format-toml
     args: [--autofix]
 - repo: https://github.com/sphinx-contrib/sphinx-lint
