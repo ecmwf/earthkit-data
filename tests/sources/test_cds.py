@@ -9,14 +9,17 @@
 # nor does it submit to any jurisdiction.
 #
 
+import io
+import logging
 import os
+import zipfile
 
 import pytest
 
 from earthkit.data import config, from_source
 from earthkit.data.core.temporary import temp_directory, temp_file
 from earthkit.data.sources.cds import CDSRetriever
-from earthkit.data.utils.testing import NO_CDS, preserve_cwd
+from earthkit.data.utils.testing import NO_CDS, earthkit_test_data_file, preserve_cwd
 
 CDS_TIMEOUT = pytest.CDS_TIMEOUT
 
@@ -510,6 +513,115 @@ def test_cds_cache_file_extension(monkeypatch, tmp_path, extra_request, expected
         path = s.path[0] if isinstance(s.path, (list, tuple)) else s.path
         assert path.endswith(expected_extension)
         assert os.path.isfile(path)
+
+
+def write_data_and_provenance(zf):
+    """Write the NetCDF data and the two files no reader can open into the zip ``zf``."""
+    zf.write(earthkit_test_data_file("era5_2t_1.nc"), "tas_day_20800101-20801231.nc")
+    zf.writestr("provenance.json", '{"provenance": []}')
+    zf.writestr("provenance.png", b"\x89PNG\r\n\x1a\n" + b"\x00" * 64)
+
+
+class FakeCDSZipResult(FakeCDSResult):
+    # Like the CMIP6 datasets: the NetCDF data with the provenance files next to it
+    def download(self, target=None):
+        with zipfile.ZipFile(target, "w") as zf:
+            write_data_and_provenance(zf)
+
+
+class FakeCDSZipClient:
+    def retrieve(self, dataset, request):
+        return FakeCDSZipResult()
+
+
+class FakeCDSNestedZipResult(FakeCDSResult):
+    # The same data, but in a zip inside the delivered zip
+    def download(self, target=None):
+        inner = io.BytesIO()
+        with zipfile.ZipFile(inner, "w") as zf:
+            write_data_and_provenance(zf)
+
+        with zipfile.ZipFile(target, "w") as zf:
+            zf.writestr("cmip6.zip", inner.getvalue())
+
+
+class FakeCDSNestedZipClient:
+    def retrieve(self, dataset, request):
+        return FakeCDSNestedZipResult()
+
+
+@pytest.mark.parametrize(
+    "extra_request,warns",
+    [
+        (dict(format="netcdf"), False),
+        (dict(data_format="netcdf"), False),
+        (dict(), True),
+    ],
+)
+def test_cds_zip_with_provenance_files(monkeypatch, tmp_path, caplog, recwarn, extra_request, warns):
+    # Offline test for #781: with the format in the request, the provenance files
+    # in the zip are skipped without an "Unknown file type" warning.
+    monkeypatch.setattr(CDSRetriever, "client", lambda self: FakeCDSZipClient())
+
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+            ds = from_source(
+                "cds",
+                "projections-cmip6",
+                variable="daily_maximum_near_surface_air_temperature",
+                **extra_request,
+            )
+            assert "t2m" in ds.to_xarray()
+
+    unknown = [r for r in caplog.records if "Unknown file type" in r.getMessage()]
+    assert bool(unknown) == warns
+
+    # the readers that do handle a member of the zip must not get extra arguments
+    user_warnings = [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)]
+    assert user_warnings == []
+
+
+def test_cds_zip_inside_zip_with_provenance_files(monkeypatch, tmp_path, caplog, recwarn):
+    # The flag must reach the readers of the members of an archive inside an archive, too.
+    monkeypatch.setattr(CDSRetriever, "client", lambda self: FakeCDSNestedZipClient())
+
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+            ds = from_source(
+                "cds",
+                "projections-cmip6",
+                variable="daily_maximum_near_surface_air_temperature",
+                format="netcdf",
+            )
+            assert "t2m" in ds.to_xarray()
+
+    assert [r for r in caplog.records if "Unknown file type" in r.getMessage()] == []
+
+    # the readers that do handle a member must not get extra arguments
+    assert [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)] == []
+
+
+@pytest.mark.parametrize(
+    "requests,warns",
+    [
+        ([dict(year="2080", format="netcdf"), dict(year="2081", format="netcdf")], False),
+        ([dict(year="2080", format="netcdf"), dict(year="2081")], True),
+    ],
+)
+def test_cds_zip_with_provenance_files_many_requests(monkeypatch, tmp_path, caplog, recwarn, requests, warns):
+    # The warning is only skipped when every request names a format. Otherwise
+    # an unreadable data file from a request without one would go unnoticed.
+    monkeypatch.setattr(CDSRetriever, "client", lambda self: FakeCDSZipClient())
+
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+            from_source("cds", "projections-cmip6", request=requests)
+
+    unknown = [r for r in caplog.records if "Unknown file type" in r.getMessage()]
+    assert bool(unknown) == warns
+
+    user_warnings = [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)]
+    assert user_warnings == []
 
 
 if __name__ == "__main__":

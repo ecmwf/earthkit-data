@@ -282,13 +282,10 @@ def test_grib_projection_mercator(fl_type):
     f, _ = load_grib_data("mercator.grib", fl_type, folder="data")
     projection = f[0].geography.projection()
     assert isinstance(projection, projections.Mercator)
-    assert projection.parameters == {
-        "true_scale_latitude": 20,
-        "central_latitude": 0,
-        "central_longitude": 0,
-        "false_easting": 0,
-        "false_northing": 0,
-    }
+    # With eckit-geo (forced by earthkit.data) ecCodes reports this grid as
+    # "+proj=merc +lat_ts=20 +R=6371200", so only the non-default Mercator
+    # parameter is listed. The others keep their projection defaults.
+    assert projection.parameters == {"true_scale_latitude": 20.0}
     assert projection.globe == dict()
 
 
@@ -303,7 +300,8 @@ def test_grib_projection_mercator(fl_type):
                 339,
             ),
             [16.9775, 16.9775, 16.9775, 16.9775],
-            [291.9722, 291.9841626, 291.9961252, 292.0080878],
+            # with eckit-geo the longitudes are returned in [-180, 180)
+            [-68.0278, -68.0158374, -68.0038748, -67.9919122],
             [19.5221, 291.9722, 16.9775, 296.0156],
             [19.5221, -68.0278, 16.9775, -63.9844],
         ),

@@ -22,6 +22,7 @@ dependencies = [
   "cfgrib>=0.9.10.1",
   "dask",
   "deprecation",
+  "earthkit-geo",
   "earthkit-utils>=1.0.3",
   "eccodes>=2.48.0",
   "eccodeslib>=2.50.0.32",
@@ -46,7 +47,7 @@ description = "A format-agnostic Python interface for geospatial data"
 dynamic = ["version"]
 entry-points."xarray.backends".earthkit = "earthkit.data.xr_engine.engine:EarthkitBackendEntrypoint"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENCE"]
 name = "earthkit-data"
 optional-dependencies.all = [
   "earthkit-data[cds,cmems,covjsonkit,ecmwf-opendata,fdb,geopandas,gribjump,iris,mars,odb,polytope,projection,s3,sql,wekeo]"

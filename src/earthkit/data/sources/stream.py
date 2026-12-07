@@ -53,13 +53,17 @@ class StreamMemorySource(MemoryBaseSource):
 
 
 class StreamSource(Source):
-    def __init__(self, stream, **kwargs):
+    def __init__(self, stream, skip_unknown_warning=False, **kwargs):
         super().__init__()
         self._stream = self._wrap_stream(stream)
         # self.memory = read_all
 
         if "read_all" in kwargs:
             raise ValueError("Invalid argument 'read_all' for StreamSource. Removed in 1.0.0.")
+
+        # The unknown stream readers read this flag to decide whether to warn about a stream
+        # they cannot read. It is not a reader argument, so it must not stay in self._kwargs.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
 
         self._kwargs = kwargs
 
@@ -68,7 +72,7 @@ class StreamSource(Source):
 
     def mutate(self):
         if isinstance(self._stream, (list, tuple)):
-            return MultiStreamSource(self._stream)
+            return MultiStreamSource(self._stream, skip_unknown_warning=self.skip_unknown_warning)
         elif hasattr(self._reader, "to_fieldlist"):
             return StreamFieldList(self._reader, **self._kwargs)
         elif hasattr(self._reader, "to_featurelist"):
@@ -143,9 +147,12 @@ class StreamSource(Source):
 
 
 class MultiStreamSource(Source):
-    def __init__(self, sources, **kwargs):
+    def __init__(self, sources, skip_unknown_warning=False, **kwargs):
         super().__init__(**kwargs)
         # self.memory = read_all
+        # only the StreamSource objects this source creates itself get the flag: the ones it
+        # receives already carry it
+        self.skip_unknown_warning = bool(skip_unknown_warning)
         sources = self._from_sources(sources)
         self.sources = [s.mutate() for s in sources if not s.ignore()]
 
@@ -188,7 +195,7 @@ class MultiStreamSource(Source):
             if isinstance(s, (StreamSource, StreamFieldList, StreamFeatureList, StreamMemorySource)):
                 r.append(s)
             elif isinstance(s, Stream):
-                r.append(StreamSource(s))
+                r.append(StreamSource(s, skip_unknown_warning=self.skip_unknown_warning))
             elif isinstance(s, MultiStreamSource):
                 r.extend(s.sources)
             else:

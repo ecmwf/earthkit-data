@@ -17,6 +17,19 @@ from earthkit.data.field.handler.data import DataFieldComponentHandler
 LOG = logging.getLogger(__name__)
 
 
+class _StoredValues:
+    r"""Holds the values a pickled :class:`XArrayData` carries in place of its selection.
+
+    The data of a field is read off a selection by its ``values``, which is
+    all :class:`XArrayData` asks of it: an array answering to that name takes
+    the selection's place when the field comes back from a pickle, and the
+    values are read without the Dataset or the file the field was made of.
+    """
+
+    def __init__(self, values):
+        self.values = values
+
+
 class XArrayData(DataFieldComponentHandler):
     def __init__(self, owner, selection: Any) -> None:
         self.owner = owner
@@ -31,7 +44,10 @@ class XArrayData(DataFieldComponentHandler):
         return values
 
     def __getstate__(self):
-        return super().__getstate__()
+        # the values, taken out of the selection once, stand for the selection
+        # and its owner when the field is unpickled: the state holds no
+        # Dataset, no file and no reference to either
+        return {"values": self.get_values(copy=True)}
 
     def __setstate__(self, state):
-        super().__setstate__(state)
+        self.__init__(None, _StoredValues(state["values"]))

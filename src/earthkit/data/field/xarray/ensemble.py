@@ -10,6 +10,7 @@
 from typing import Any
 
 from earthkit.data.field.component.ensemble import Ensemble
+from earthkit.data.field.handler.core import RestoresComponentState
 from earthkit.data.field.handler.ensemble import EnsembleFieldComponentHandler
 
 
@@ -37,7 +38,7 @@ def from_xarray(owner, selection):
     return dict(member=member)
 
 
-class XArrayEnsemble(EnsembleFieldComponentHandler):
+class XArrayEnsemble(RestoresComponentState, EnsembleFieldComponentHandler):
     def __init__(self, owner: Any, selection: Any) -> None:
         self.owner = owner
         self.selection = selection

@@ -43,6 +43,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -80,6 +81,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -117,6 +119,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -127,6 +130,7 @@ def from_source(
     *,
     use_grib_metadata_cache: bool | None = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
@@ -196,6 +200,7 @@ def from_source(
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
     skip_warning: bool | None = None,
+    skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data: ...
