@@ -7,6 +7,11 @@
 # nor does it submit to any jurisdiction.
 #
 
+
+# TODO: this subpackage does not depend on any other subpackage of earthkit.data,
+#  so it can be moved to earthkit.utils if desired
+
+
 from .formula_terms import CF_PARAMETRIC_VERTICAL_TERMS, format_formula_terms, parse_formula_terms
 from .hybrid_sigma_pressure import AtmosphereHybridSigmaPressureCoordinate
 from .merge import add_parametric_vertical, merge_parametric_vertical

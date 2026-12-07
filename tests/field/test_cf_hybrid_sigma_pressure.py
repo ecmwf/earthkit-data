@@ -19,7 +19,6 @@ from earthkit.data.field.cf import (
     ParametricVerticalCoordinate,
     get_parametric_vertical_class,
 )
-from earthkit.data.field.component.level_parameters import HybridLevelParameters
 from earthkit.data.utils.testing import earthkit_test_data_file
 
 HYBRID = "atmosphere_hybrid_sigma_pressure_coordinate"
@@ -199,10 +198,7 @@ def test_cf_hybrid_l137_roundtrip(ml_fieldlist, l137):
     assert len(c) == 137
     np.testing.assert_array_equal(c.levels, np.arange(1, 138))
 
-    p = c.to_level_parameters()
-    assert isinstance(p, HybridLevelParameters)
-    assert p.number_of_levels() == 137
-    A1, B1 = p.coefficients()
+    A1, B1 = c.half_level_coefficients()
     np.testing.assert_array_equal(A1, A)
     np.testing.assert_array_equal(B1, B)
 
@@ -212,20 +208,20 @@ def test_cf_hybrid_l137_roundtrip(ml_fieldlist, l137):
 
 
 # ---------------------------------------------------------------------------
-# to_level_parameters
+# half_level_coefficients
 # ---------------------------------------------------------------------------
 
 
-def test_cf_hybrid_to_level_parameters():
+def test_cf_hybrid_half_level_coefficients():
     c = CLS.from_half_levels(A3, B3)
-    A, B = c.to_level_parameters().coefficients()
+    A, B = c.half_level_coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
 
 
-def test_cf_hybrid_to_level_parameters_unsorted_levels():
+def test_cf_hybrid_half_level_coefficients_unsorted_levels():
     c = CLS.from_half_levels(A3, B3, levels=[2, 3, 1])
-    A, B = c.to_level_parameters().coefficients()
+    A, B = c.half_level_coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
 
@@ -235,7 +231,7 @@ def test_cf_hybrid_levels_none_contiguous_chain():
     b_bnds = np.stack([B3[:-1], B3[1:]], axis=1)
     c = CLS(ap_bnds.mean(axis=1), b_bnds.mean(axis=1), ap_bnds=ap_bnds, b_bnds=b_bnds)
     assert c.levels is None
-    A, B = c.to_level_parameters().coefficients()
+    A, B = c.half_level_coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
 
@@ -248,19 +244,19 @@ def test_cf_hybrid_levels_none_not_contiguous():
     b_bnds = np.array([[0.0, 0.0], [0.0, 1.0]])
     c = CLS([1000.0, 750.0], [0.0, 0.5], ap_bnds=ap_bnds, b_bnds=b_bnds)
     with pytest.raises(ValueError, match="not contiguous"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
     # contiguous in ap but not in b
     ap_bnds = np.array([[0.0, 2000.0], [2000.0, 500.0]])
     c = CLS([1000.0, 750.0], [0.0, 0.5], ap_bnds=ap_bnds, b_bnds=b_bnds + [[0.0, 0.1], [0.0, 0.0]])
     with pytest.raises(ValueError, match="b bounds are not contiguous"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
 
 def test_cf_hybrid_cannot_rebuild_without_bounds():
     c = CLS([1000.0, 1500.0], [0.0, 0.25], levels=[1, 2])
     with pytest.raises(ValueError, match="no bounds"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
 
 def test_cf_hybrid_subset_cannot_rebuild(l137):
@@ -268,7 +264,7 @@ def test_cf_hybrid_subset_cannot_rebuild(l137):
     c = CLS.from_half_levels(A, B, levels=[1, 50, 137])
     assert len(c) == 3
     with pytest.raises(ValueError, match="levels must be exactly"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
     # the full level pressure of the subset increases with the level number
     p = c.ap + c.b * 101325.0
@@ -289,7 +285,7 @@ def _unknown_levels(model):
 def test_cf_hybrid_complete_known_and_unknown_levels(l137):
     A, B = l137
     for c in (CLS.from_half_levels(A, B), _unknown_levels(CLS.from_half_levels(A, B))):
-        A1, B1 = c.to_level_parameters().coefficients()
+        A1, B1 = c.half_level_coefficients()
         np.testing.assert_array_equal(A1, A)
         np.testing.assert_array_equal(B1, B)
         np.testing.assert_array_equal(c.level_numbers(), np.arange(1, 138))
@@ -319,7 +315,7 @@ def test_cf_hybrid_contiguous_subset_cannot_rebuild(l137, levels, known_match, u
 
     # known levels
     with pytest.raises(ValueError, match=known_match):
-        known.to_level_parameters()
+        known.half_level_coefficients()
     # the known levels are always returned
     np.testing.assert_array_equal(known.level_numbers(), levels)
 
@@ -327,7 +323,7 @@ def test_cf_hybrid_contiguous_subset_cannot_rebuild(l137, levels, known_match, u
     unknown = _unknown_levels(known)
     assert unknown.levels is None
     with pytest.raises(ValueError, match=unknown_match):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
     assert unknown.level_numbers() is None
 
 
@@ -335,18 +331,18 @@ def test_cf_hybrid_prefix_known_levels_1_2_message(l137):
     # levels [1, 2] are "exactly 1..N" for N=2, the surface check is what rejects them
     c = CLS.from_half_levels(*l137, levels=[1, 2])
     with pytest.raises(ValueError, match="not the surface"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
 
 def test_cf_hybrid_non_contiguous_subset_cannot_rebuild(l137):
     A, B = l137
     known = CLS.from_half_levels(A, B, levels=[1, 50, 137])
     with pytest.raises(ValueError, match="levels must be exactly"):
-        known.to_level_parameters()
+        known.half_level_coefficients()
 
     unknown = _unknown_levels(known)
     with pytest.raises(ValueError, match="not contiguous"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
     assert unknown.level_numbers() is None
 
     # even with known levels 1..N, the bounds must be contiguous
@@ -354,7 +350,7 @@ def test_cf_hybrid_non_contiguous_subset_cannot_rebuild(l137):
     b_bnds = np.array([[0.0, 0.0], [0.5, 1.0]])
     c = CLS([1000.0, 500.0], [0.0, 0.75], ap_bnds=ap_bnds, b_bnds=b_bnds, levels=[1, 2])
     with pytest.raises(ValueError, match="not contiguous"):
-        c.to_level_parameters()
+        c.half_level_coefficients()
 
 
 @pytest.mark.parametrize("top", [50.0, 2000.0, 1.0e-7, 1.0e-3])
@@ -366,7 +362,7 @@ def test_cf_hybrid_non_zero_top(top):
     assert unknown.levels is None
 
     for c in (known, unknown):
-        A1, B1 = c.to_level_parameters().coefficients()
+        A1, B1 = c.half_level_coefficients()
         assert len(A1) == len(c) + 1
         np.testing.assert_array_equal(A1, A)
         np.testing.assert_array_equal(B1, B3)
@@ -381,13 +377,13 @@ def test_cf_hybrid_non_zero_top_b_tolerance():
     B = np.array([1.0e-10, 0.0, 0.5, 1.0])
     unknown = _unknown_levels(CLS.from_half_levels(A, B))
     np.testing.assert_array_equal(unknown.level_numbers(), [1, 2, 3])
-    np.testing.assert_array_equal(unknown.to_level_parameters().coefficients()[1], B)
+    np.testing.assert_array_equal(unknown.half_level_coefficients()[1], B)
 
     B = np.array([1.0e-8, 0.0, 0.5, 1.0])
     unknown = _unknown_levels(CLS.from_half_levels(A, B))
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not a model top"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
 
 @pytest.mark.parametrize(
@@ -408,11 +404,11 @@ def test_cf_hybrid_top_not_a_model_top(A_top, B_top):
     unknown = _unknown_levels(CLS.from_half_levels(A, B))
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not a model top"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
     # known levels 1..N are accepted, the top is not checked
     known = CLS.from_half_levels(A, B)
-    A1, B1 = known.to_level_parameters().coefficients()
+    A1, B1 = known.half_level_coefficients()
     np.testing.assert_array_equal(A1, A)
     np.testing.assert_array_equal(B1, B)
     np.testing.assert_array_equal(known.level_numbers(), [1, 2, 3])
@@ -424,14 +420,14 @@ def test_cf_hybrid_non_zero_top_still_needs_the_surface():
     unknown = _unknown_levels(CLS.from_half_levels(A, B3))
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not the surface"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
     # a prefix of a model whose top is not at zero pressure
     B = np.array([0.0, 0.0, 0.5, 0.8])
     unknown = _unknown_levels(CLS.from_half_levels(np.array([50.0, 2000.0, 1000.0, 500.0]), B))
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not the surface"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
     # not contiguous
     ap_bnds = np.array([[50.0, 2000.0], [1000.0, 0.0]])
@@ -439,7 +435,7 @@ def test_cf_hybrid_non_zero_top_still_needs_the_surface():
     unknown = CLS([1025.0, 500.0], [0.0, 0.75], ap_bnds=ap_bnds, b_bnds=b_bnds)
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not contiguous"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
 
 def test_cf_hybrid_non_zero_top_positive_up():
@@ -452,7 +448,7 @@ def test_cf_hybrid_non_zero_top_positive_up():
     # the half levels are not rebuilt for positive up, but the complete model has level numbers
     for c in (known, unknown):
         with pytest.raises(ValueError, match="positive"):
-            c.to_level_parameters()
+            c.half_level_coefficients()
         np.testing.assert_array_equal(c.level_numbers(), [1, 2, 3])
 
     # the model top is at the other end for "up" and must have b=0
@@ -474,13 +470,13 @@ def test_cf_hybrid_unknown_levels_suffix_taken_for_the_whole_model(l137):
 
     known = CLS.from_half_levels(A, B, levels=list(range(30, 138)))
     with pytest.raises(ValueError, match="levels must be exactly"):
-        known.to_level_parameters()
+        known.half_level_coefficients()
     np.testing.assert_array_equal(known.level_numbers(), np.arange(30, 138))
 
     unknown = _unknown_levels(known)
     assert unknown.levels is None
     np.testing.assert_array_equal(unknown.level_numbers(), np.arange(1, 109))
-    A1, B1 = unknown.to_level_parameters().coefficients()
+    A1, B1 = unknown.half_level_coefficients()
     np.testing.assert_array_equal(A1, A[29:])
     np.testing.assert_array_equal(B1, B[29:])
 
@@ -490,7 +486,7 @@ def test_cf_hybrid_unknown_levels_suffix_taken_for_the_whole_model(l137):
     unknown = _unknown_levels(CLS.from_half_levels(A, B, levels=list(range(55, 138))))
     assert unknown.level_numbers() is None
     with pytest.raises(ValueError, match="not a model top"):
-        unknown.to_level_parameters()
+        unknown.half_level_coefficients()
 
 
 @pytest.mark.parametrize(
@@ -503,21 +499,21 @@ def test_cf_hybrid_unknown_levels_suffix_taken_for_the_whole_model(l137):
 def test_cf_hybrid_surface_required(A, B):
     known = CLS.from_half_levels(A, B)
     with pytest.raises(ValueError, match="not the surface"):
-        known.to_level_parameters()
+        known.half_level_coefficients()
     assert _unknown_levels(known).level_numbers() is None
 
 
 def test_cf_hybrid_surface_tolerance():
     A = np.array([0.0, 2000.0, 1000.0, 1.0e-7])
     B = np.array([0.0, 0.0, 0.5, 1.0 - 1.0e-10])
-    A1, B1 = CLS.from_half_levels(A, B).to_level_parameters().coefficients()
+    A1, B1 = CLS.from_half_levels(A, B).half_level_coefficients()
     np.testing.assert_array_equal(A1, A)
     np.testing.assert_array_equal(B1, B)
 
     with pytest.raises(ValueError, match="not the surface"):
-        CLS.from_half_levels(A + [0, 0, 0, 1.0e-5], B).to_level_parameters()
+        CLS.from_half_levels(A + [0, 0, 0, 1.0e-5], B).half_level_coefficients()
     with pytest.raises(ValueError, match="not the surface"):
-        CLS.from_half_levels(A, B - [0, 0, 0, 1.0e-8]).to_level_parameters()
+        CLS.from_half_levels(A, B - [0, 0, 0, 1.0e-8]).half_level_coefficients()
 
 
 def test_cf_hybrid_positive_up_cannot_rebuild():
@@ -529,7 +525,7 @@ def test_cf_hybrid_positive_up_cannot_rebuild():
 
     for c in (known, unknown):
         with pytest.raises(ValueError, match="positive"):
-            c.to_level_parameters()
+            c.half_level_coefficients()
 
     # the complete model still has level numbers
     np.testing.assert_array_equal(known.level_numbers(), [1, 2])

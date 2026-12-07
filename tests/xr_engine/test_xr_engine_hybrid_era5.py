@@ -637,7 +637,7 @@ def test_xr_engine_hybrid_era5_netcdf_roundtrip_137(tmp_path):
     with xr.open_dataset(path) as ds:
         model = decode_parametric_vertical(ds)
         assert model.level_numbers().tolist() == list(CASE_LNSP_137.levels)
-        A, B = model.to_level_parameters().coefficients()
+        A, B = model.half_level_coefficients()
         np.testing.assert_array_equal(A, A_ref)
         np.testing.assert_array_equal(B, B_ref)
 
@@ -663,4 +663,4 @@ def test_xr_engine_hybrid_era5_netcdf_roundtrip_132_137(tmp_path):
         # the level numbers are known, but the levels are only a part of the model
         assert model.level_numbers().tolist() == list(CASE_LNSP_132_137.levels)
         with pytest.raises(ValueError):
-            model.to_level_parameters()
+            model.half_level_coefficients()

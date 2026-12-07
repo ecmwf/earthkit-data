@@ -210,7 +210,7 @@ class HybridLevels:
 
             coefficients = None
             try:
-                A, B = model.to_level_parameters().coefficients()
+                A, B = model.half_level_coefficients()
                 # The arrays are shared by all the fields. Copy them once (they may be views
                 # of arrays owned by the model) and make them read-only, so that changing the
                 # coefficients of one field cannot silently change those of all the others.

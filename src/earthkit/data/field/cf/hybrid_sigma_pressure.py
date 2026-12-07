@@ -100,7 +100,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
     known level numbers.
 
     **Completeness rule.** The half level coefficients of the whole model are only rebuilt
-    (:meth:`to_level_parameters`) when the object proves that it holds the whole model: the bounds are
+    (:meth:`half_level_coefficients`) when the object proves that it holds the whole model: the bounds are
     available and contiguous in level order (:func:`numpy.allclose` with ``rtol=1e-12`` and ``atol=0``),
     the half level at the surface end (given by ``positive``: the last for "down") is the
     surface (``b == 1`` within 1e-9 and ``ap == 0`` within 1e-6 Pa) and either the levels are known
@@ -423,8 +423,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             (``1..n`` by ascending coordinate value when decoded with :meth:`from_xarray`) when the
             completeness evidence for unknown levels holds (contiguous bounds in level order, the surface at
             the end given by ``positive`` and a model top, i.e. ``b == 0`` with any ``ap >= 0``, at the other
-            end), else None. This does not depend on whether the half level coefficients may be rebuilt: a
-            complete positive-up model has level numbers although :meth:`to_level_parameters` raises.
+            end), else None.
 
             Without level numbers a subset of a model whose upper half levels have ``b == 0`` cannot be told
             apart from the whole model, see the completeness rule of the class.
@@ -437,8 +436,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             return None
         return self._provisional
 
-    def to_level_parameters(self):
-        """Return the half level coefficients of the whole model as a :class:`HybridLevelParameters`.
+    def half_level_coefficients(self):
+        """Return the half level coefficients of the whole model.
 
         Raises
         ------
@@ -446,10 +445,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             If the half level coefficients cannot be rebuilt, see the completeness rule of the class.
             The message tells which condition failed.
         """
-        from earthkit.data.field.component.level_parameters import HybridLevelParameters
-
         A, B = self._half_levels()
-        return HybridLevelParameters(A, B)
+        return A, B
 
     # ------------------------------------------------------------------
     # computation

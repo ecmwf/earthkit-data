@@ -291,13 +291,12 @@ def test_cf_hybrid_roundtrip_full(full_model, l137, with_bounds, to_file, tmp_pa
         np.testing.assert_array_equal(d.levels, np.arange(1, 138))
 
         if with_bounds:
-            params = d.to_level_parameters()
-            A2, B2 = params.coefficients()
+            A2, B2 = d.half_level_coefficients()
             np.testing.assert_array_equal(A2, A)
             np.testing.assert_array_equal(B2, B)
         else:
             with pytest.raises(ValueError, match="no bounds"):
-                d.to_level_parameters()
+                d.half_level_coefficients()
             # the full level coefficients are decoded without the bounds
             np.testing.assert_array_equal(d.ap + d.b * 100000.0, full_model.ap + full_model.b * 100000.0)
 
@@ -371,7 +370,7 @@ def test_cf_hybrid_roundtrip_level_subset(l137, tmp_path):
     ps = np.array([100000.0, 95000.0])
     np.testing.assert_array_equal(d.ap[:, None] + d.b[:, None] * ps, (m.ap[:, None] + m.b[:, None] * ps)[[1, 2, 0]])
     with pytest.raises(ValueError, match="levels must be exactly"):
-        d.to_level_parameters()
+        d.half_level_coefficients()
 
 
 def test_cf_hybrid_roundtrip_unknown_levels():
@@ -444,7 +443,7 @@ def test_cf_hybrid_decode_coords_all(l137, p0, tmp_path):
             ):
                 _assert_same(m, d)
                 assert d.p0 == p0
-                A2, B2 = d.to_level_parameters().coefficients()
+                A2, B2 = d.half_level_coefficients()
                 np.testing.assert_array_equal(A2, A)
                 np.testing.assert_array_equal(B2, B)
                 np.testing.assert_array_equal(d.ap / d.p0 + d.b, ds["eta"].values)
@@ -524,7 +523,7 @@ def test_cf_hybrid_decode_cmip6():
     np.testing.assert_allclose(d.ap_bnds / d.p0 + d.b_bnds, ds["lev_bnds"].values)
 
     # bounds are contiguous, the half levels can be rebuilt
-    A, B = d.to_level_parameters().coefficients()
+    A, B = d.half_level_coefficients()
     np.testing.assert_array_equal(A, [0.0, 1000.0, 3000.0, 0.0])
     np.testing.assert_array_equal(B, [0.0, 0.0, 0.2, 1.0])
 
@@ -844,12 +843,12 @@ def test_cf_hybrid_roundtrip_positive(l137, positive, to_file, tmp_path):
     assert decode_parametric_vertical(ds).positive == positive
 
     if positive == "down":
-        A1, B1 = d.to_level_parameters().coefficients()
+        A1, B1 = d.half_level_coefficients()
         np.testing.assert_array_equal(A1, A)
         np.testing.assert_array_equal(B1, B)
     else:
         with pytest.raises(ValueError, match="positive"):
-            d.to_level_parameters()
+            d.half_level_coefficients()
     np.testing.assert_array_equal(d.level_numbers(), np.arange(1, 138))
 
     if to_file:
@@ -923,7 +922,7 @@ def test_cf_hybrid_positive_up_unknown_levels_level_numbers():
     )
     np.testing.assert_array_equal(m.level_numbers(), [1, 2])
     with pytest.raises(ValueError, match="positive"):
-        m.to_level_parameters()
+        m.half_level_coefficients()
 
     # the levels are unknown, the model cannot be encoded
     with pytest.raises(ValueError, match="unknown"):
@@ -953,7 +952,7 @@ def test_cf_hybrid_encode_surface_first():
 
     d = CLS.from_xarray(ds, "eta")
     np.testing.assert_array_equal(d.levels, [1, 2, 3])
-    A, B = d.to_level_parameters().coefficients()
+    A, B = d.half_level_coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
 
@@ -1040,7 +1039,7 @@ def test_cf_hybrid_decode_cmip6_l137_surface_first(l137, flip, to_file, tmp_path
     np.testing.assert_array_equal(d.b_bnds, m.b_bnds[::-1])
 
     # the half levels are those of the GRIB, top-first
-    A1, B1 = d.to_level_parameters().coefficients()
+    A1, B1 = d.half_level_coefficients()
     np.testing.assert_array_equal(A1, A)
     np.testing.assert_array_equal(B1, B)
 
@@ -1062,7 +1061,7 @@ def test_cf_hybrid_decode_cmip6_l137_surface_first(l137, flip, to_file, tmp_path
     assert np.all(np.diff(ds2["eta"].values) > 0)
     d2 = CLS.from_xarray(ds2, "eta")
     np.testing.assert_array_equal(d2.levels, np.arange(1, 138))
-    np.testing.assert_array_equal(d2.to_level_parameters().coefficients()[0], A)
+    np.testing.assert_array_equal(d2.half_level_coefficients()[0], A)
 
     if to_file:
         ds.close()
@@ -1074,7 +1073,7 @@ def test_cf_hybrid_decode_cmip6_l137_with_model_level_number(l137):
     d = CLS.from_xarray(ds, "lev")
     np.testing.assert_array_equal(d.levels, np.arange(137, 0, -1))
     np.testing.assert_array_equal(d.level_numbers(), np.arange(137, 0, -1))
-    np.testing.assert_array_equal(d.to_level_parameters().coefficients()[0], l137[0])
+    np.testing.assert_array_equal(d.half_level_coefficients()[0], l137[0])
 
 
 @pytest.mark.parametrize("flip", ["none", "all", "alternate"])
@@ -1095,7 +1094,7 @@ def test_cf_hybrid_decode_l137_positive_up(l137, flip):
 
     # but the half levels are not rebuilt
     with pytest.raises(ValueError, match="positive"):
-        d.to_level_parameters()
+        d.half_level_coefficients()
 
 
 def test_cf_hybrid_decode_bounds_level_order_errors():
@@ -1191,7 +1190,7 @@ def test_cf_hybrid_decode_non_zero_top(surface_first, positive, to_file, tmp_pat
     np.testing.assert_array_equal(d.level_numbers(), expected)
 
     if positive == "down":
-        A1, B1 = d.to_level_parameters().coefficients()
+        A1, B1 = d.half_level_coefficients()
         np.testing.assert_array_equal(A1, A)
         np.testing.assert_array_equal(B1, B)
         # array entry i is the model level expected[i]
@@ -1199,7 +1198,7 @@ def test_cf_hybrid_decode_non_zero_top(surface_first, positive, to_file, tmp_pat
         np.testing.assert_array_equal(d.b_bnds[:, 0], B[expected - 1])
     else:
         with pytest.raises(ValueError, match="positive"):
-            d.to_level_parameters()
+            d.half_level_coefficients()
 
 
 @pytest.mark.parametrize("positive", ["down", "up"])
@@ -1211,7 +1210,7 @@ def test_cf_hybrid_decode_top_with_b_not_zero_no_level_numbers(surface_first, po
     assert d.level_numbers() is None
     # positive "up" is never rebuilt, whatever the top is
     with pytest.raises(ValueError, match="not a model top" if positive == "down" else "positive"):
-        d.to_level_parameters()
+        d.half_level_coefficients()
 
 
 def test_cf_hybrid_decode_incomplete_not_rebuilt_and_no_level_numbers():
@@ -1222,7 +1221,7 @@ def test_cf_hybrid_decode_incomplete_not_rebuilt_and_no_level_numbers():
     d = CLS.from_xarray(ds, "lev")
     assert d.level_numbers() is None
     with pytest.raises(ValueError, match="surface"):
-        d.to_level_parameters()
+        d.half_level_coefficients()
 
 
 # ---------------------------------------------------------------------------
@@ -1305,7 +1304,7 @@ def test_cf_hybrid_vertex_order_nonmonotonic_values(l137):
     d = CLS.from_xarray(ds, "eta")
     np.testing.assert_array_equal(d.b_bnds, [[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
     np.testing.assert_array_equal(d.ap_bnds, [[0.0, 2000.0], [2000.0, 1000.0], [1000.0, 0.0]])
-    A, B = d.to_level_parameters().coefficients()
+    A, B = d.half_level_coefficients()
     np.testing.assert_array_equal(A, A3)
     np.testing.assert_array_equal(B, B3)
 
