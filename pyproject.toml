@@ -101,7 +101,10 @@ optional-dependencies.test = [
   "pytest-cov",
   "pytest-forked",
   "pytest-reraise",
-  "pytest-timeout"
+  "pytest-timeout",
+  "pyproj",
+  "rasterio",
+  "rioxarray"
 ]
 optional-dependencies.wekeo = ["hda>=2.22"]
 optional-dependencies.zarr = ["zarr>=3"]
