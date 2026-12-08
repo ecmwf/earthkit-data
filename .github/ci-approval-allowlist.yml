@@ -1,0 +1,3 @@
+---
+exempt:
+  - workflow: notify-new-pr.yml
