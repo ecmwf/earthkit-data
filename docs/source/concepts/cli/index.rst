@@ -5,20 +5,25 @@ Installing earthkit-data makes its commands available through the shared
 ``earthkit`` command line interface. Use ``earthkit COMMAND --help`` to display
 the syntax and options for a command.
 
-The following commands select or reorder data and write the result to a target:
+The following commands are provided by earthkit-data:
 
 .. toctree::
    :maxdepth: 1
 
+   ls
+   convert
    sel
    isel
    order_by
 
+The ``earthkit`` command itself, and the ``earthkit info`` command listing the
+installed earthkit packages and their commands, are provided by earthkit-utils.
+
 Sources and targets
 -------------------
 
-The commands take a ``SOURCE`` and a ``TARGET``, given in the same way as for the
-other ``earthkit`` commands, as ``[NAME:]VALUE``:
+The commands take a ``SOURCE`` and, apart from ``ls``, a ``TARGET``, given in
+the same way as for the other ``earthkit`` commands, as ``[NAME:]VALUE``:
 
 * A file path, e.g. ``input.grib``, is the same as ``file:input.grib``. Glob
   patterns such as ``'data/*.grib'`` are allowed for the source.

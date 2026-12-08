@@ -354,8 +354,6 @@ class Profile:
             Forwarded to :meth:`from_conf`. The ``kwargs`` are applied last, on top of
             all the resolved profile specifications.
         """
-        # print("name_or_def", name_or_def)
-
         if isinstance(name_or_def, Profile):
             if force:
                 return name_or_def.copy()

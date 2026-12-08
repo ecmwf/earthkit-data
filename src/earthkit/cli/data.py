@@ -122,7 +122,7 @@ Example:
 def ls(source, num, keys, extra_keys, cubes):
     import pandas as pd
 
-    ds = _listable(source, "SOURCE", stream=_is_stream(source))
+    ds = _listable(source, stream=_is_stream(source))
 
     kwargs = {}
     if num is not None:
@@ -153,8 +153,24 @@ def ls(source, num, keys, extra_keys, cubes):
         click.echo(df.to_string())
 
 
+def _describe(error: Exception) -> str:
+    """Return the message of ERROR, or its type if it has no message, e.g. a bare NotImplementedError."""
+    return str(error) or type(error).__name__
+
+
 def _is_stdout(target) -> bool:
     return target.args[1:2] == (sys.stdout.buffer,)
+
+
+def _write(target, data, xarray: bool = False) -> None:
+    """Write DATA to TARGET.
+
+    Xarray data is written as NetCDF to stdout, which has no file suffix to choose the encoder from.
+    """
+    if xarray and _is_stdout(target):
+        target.to_target(data, encoder="netcdf")
+    else:
+        target.to_target(data)
 
 
 def _check_different_files(source, target) -> None:
@@ -182,8 +198,8 @@ def _is_stream(source) -> bool:
     return isinstance(source, StreamFieldListData)
 
 
-def _listable(ds, filename, method="ls", stream=False):
-    """Return an object with the requested method for data loaded from ``filename``.
+def _listable(ds, method="ls", stream=False):
+    """Return an object with the requested method for the SOURCE data ``ds``.
 
     :func:`from_source` returns a :class:`~earthkit.data.data.Data` object. Depending on the
     file format it can be converted into a FieldList (e.g. GRIB, NetCDF) or a FeatureList
@@ -201,11 +217,11 @@ def _listable(ds, filename, method="ls", stream=False):
                 else:
                     obj = ds.to(type_name, read_all=True)
             except Exception as e:
-                raise click.ClickException(f"Could not convert {filename!r} to a {type_name}: {e}")
+                raise click.ClickException(f"Could not convert SOURCE to a {type_name}: {e}")
             if hasattr(obj, method):
                 return obj
 
-    raise click.ClickException(f"{method!r} is not supported for {filename!r} ({type(ds).__name__})")
+    raise click.ClickException(f"{method!r} is not supported for SOURCE ({type(ds).__name__})")
 
 
 @earthkit.command(
@@ -217,13 +233,33 @@ TARGET: {TARGET_HELP}
 
 \b
 Example:
-    earthkit convert input.grib output.nc --profile earthkit
+    earthkit convert input.grib output.nc
+    earthkit convert input.grib output.nc --profile earthkit --profile my_profile.yaml
+    cat input.grib | earthkit convert - - > output.nc
 """,
 )
 @add_options([source_options(positional=True), target_options(positional=True), profile_option])
 def convert(source, target, profile):
-    out_data = source.to_xarray(profile=profile)
-    target.to_target(data=out_data)
+    from earthkit.data.data.netcdf import NetCDFData
+
+    if profile is not None and isinstance(source, NetCDFData):
+        raise click.UsageError("--profile only applies to GRIB data, not to NetCDF input")
+
+    _check_different_files(source, target)
+
+    # Without --profile, use the earthkit-data default profile
+    kwargs = {} if profile is None else {"profile": profile}
+    try:
+        if _is_stream(source):
+            # A GRIB stream must be read in full before it can be converted
+            source = source.to("fieldlist", read_all=True)
+        data = source.to_xarray(**kwargs)
+    except Exception as error:
+        raise click.ClickException(f"Could not convert to Xarray: {_describe(error)}") from error
+    try:
+        _write(target, data, xarray=True)
+    except Exception as error:
+        raise click.ClickException(f"Could not write: {_describe(error)}") from error
 
 
 _DATETIME = r"\d{4}-\d{2}-\d{2}(?:[T ]\d{2}(?::\d{2}(?::\d{2}(?:\.\d+)?)?)?)?"
@@ -390,14 +426,11 @@ def sel(source, target, conditions: dict[str, str]) -> None:
         if is_netcdf:
             selected = _sel_netcdf(source.to_xarray(), selection)
         else:
-            selected = _sel_list(_listable(source, "SOURCE", method="sel", stream=_is_stream(source)), selection)
+            selected = _sel_list(_listable(source, method="sel", stream=_is_stream(source)), selection)
 
-        if is_netcdf and _is_stdout(target):
-            target.to_target(selected, encoder="netcdf")
-        else:
-            target.to_target(selected)
+        _write(target, selected, xarray=is_netcdf)
     except Exception as error:
-        raise click.ClickException(f"Could not select: {error}") from error
+        raise click.ClickException(f"Could not select: {_describe(error)}") from error
 
 
 def _ordered_bounds(value: slice) -> tuple:
@@ -497,19 +530,15 @@ def isel(source, target, conditions: dict[str, str]) -> None:
 
     _check_different_files(source, target)
 
-    if isinstance(source, NetCDFData):
+    is_netcdf = isinstance(source, NetCDFData)
+    if is_netcdf:
         selected = _isel_netcdf(source.to_xarray(), selection)
-        if _is_stdout(target):
-            target.to_target(selected, encoder="netcdf")
-        else:
-            target.to_target(selected)
-        return
-
-    selected = _isel_list(_listable(source, "SOURCE", method="sel", stream=_is_stream(source)), selection)
+    else:
+        selected = _isel_list(_listable(source, method="sel", stream=_is_stream(source)), selection)
     try:
-        target.to_target(selected)
+        _write(target, selected, xarray=is_netcdf)
     except Exception as error:
-        raise click.ClickException(f"Could not select: {error}") from error
+        raise click.ClickException(f"Could not select: {_describe(error)}") from error
 
 
 def _positions(key: str, length: int, index: int | list[int] | slice) -> list[int]:
@@ -618,6 +647,6 @@ def order_by(source, target, ordering: dict[str, str | list[str]]) -> None:
     if not stream and not isinstance(source, (GribData, BUFRData)):
         raise click.ClickException("'order_by' only supports GRIB and BUFR input")
     try:
-        target.to_target(_listable(source, "SOURCE", method="order_by", stream=stream).order_by(ordering))
+        target.to_target(_listable(source, method="order_by", stream=stream).order_by(ordering))
     except Exception as error:
-        raise click.ClickException(f"Could not order: {error}") from error
+        raise click.ClickException(f"Could not order: {_describe(error)}") from error
