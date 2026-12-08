@@ -1,3 +1,2 @@
----
 exempt:
-  - workflow: notify-new-pr.yml
+- workflow: notify-new-pr.yml
