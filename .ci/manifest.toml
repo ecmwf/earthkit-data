@@ -36,6 +36,7 @@ python-version = "3.13"
 allow-stale-deps = true
 ci-pre-commit = false
 compiler-inputs = []
+fork-pull-requests = true
 full-history = true
 name = "earthkit-data"
 repo = "ecmwf/earthkit-data"
