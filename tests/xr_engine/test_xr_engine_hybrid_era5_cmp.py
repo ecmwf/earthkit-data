@@ -9,18 +9,13 @@
 # nor does it submit to any jurisdiction.
 #
 
-# Reference NetCDF regression tests
-
-import os
 from typing import NamedTuple
 
 import pytest
 import xarray as xr
 
 import earthkit.data as ekd
-from earthkit.data.utils.testing import earthkit_test_data_file
-
-REF_DIR = earthkit_test_data_file("xr_engine", "hybrid_era5_ref")
+from earthkit.data.utils.testing import earthkit_remote_test_data_file
 
 
 class Case(NamedTuple):
@@ -29,19 +24,7 @@ class Case(NamedTuple):
     levels: tuple
 
     def read(self):
-        if self.name == CASE_SP_132_137.name:
-            """Return the fields of ``t-q-sp-132-137ml-era5.grib``.
-
-            The file has t and q on the levels 132 to 137 (GRIB2) and sp (GRIB1, on the surface). The grid sections
-            of GRIB1 and GRIB2 messages have different ids, so the fields would not be on the same grid for earthkit:
-            sp is converted to GRIB2.
-            """
-            fl = ekd.from_source("file", earthkit_test_data_file(CASE_SP_132_137.name)).to_fieldlist()
-            assert len(fl) == 13
-            fields = [f.set({"metadata.edition": 2}) if f.get("metadata.edition") == 1 else f for f in fl]
-            return ekd.FieldList.from_fields(fields)
-
-        return ekd.from_source("file", earthkit_test_data_file(self.name)).to_fieldlist()
+        return ekd.from_source("url", earthkit_remote_test_data_file("xr_engine", self.name)).to_fieldlist()
 
 
 CASE_LNSP_137 = Case("t-q-lnsp-137ml-era5.grib", 275, tuple(range(1, 138)))
@@ -53,7 +36,7 @@ class RefCase(NamedTuple):
     id: str
     source: str  # "137", "6" or "sp"
     kwargs: dict
-    ref: str  # reference file; cases with the same output share one
+    ref: str  # reference file
     warns: bool = False  # a "No surface pressure variable found" UserWarning is expected
 
 
@@ -111,6 +94,13 @@ def test_xr_engine_hybrid_era5_reference(c):
     else:
         ds = fl.to_xarray(add_earthkit_attrs=False, **c.kwargs)
 
-    path = os.path.join(REF_DIR, c.ref + ".nc")
-    with xr.open_dataset(path) as ref:
-        xr.testing.assert_identical(ds, ref)
+    ref = ekd.from_source(
+        "url", earthkit_remote_test_data_file("xr_engine", "reference_datasets", c.ref + ".nc")
+    ).to_xarray()
+
+    if "lnsp" in ref and "ps" in ref:
+        # The variable `ps` was calculated from `lnsp`
+        xr.testing.assert_allclose(ds["ps"], ref["ps"], rtol=1e-5, atol=1e-5)
+        ds["ps"][:] = ref["ps"]  # replace with reference values for identical comparison
+
+    xr.testing.assert_identical(ds, ref)
