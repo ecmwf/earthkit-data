@@ -9,6 +9,7 @@ on:
   pull_request:
     types: [opened, reopened, synchronize]
   workflow_dispatch:
+  workflow_call:
   schedule:
     - cron: "4 4 * * *"
 
@@ -31,10 +32,11 @@ env:
 jobs:
   ci-approval:
     runs-on: ubuntu-latest
-    permissions:
-      pull-requests: write
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     steps:
       - uses: ecmwf/ci-infrastructure/actions/require-ci-approval@main
+        with:
+          check-workflows: 'true'
 
   resolve:
     needs: ci-approval
@@ -50,10 +52,11 @@ jobs:
           private-key: ${{ secrets.CI_READER_APP_PRIVATE_KEY }}
           repositories: earthkit-data,earthkit-geo,earthkit-utils
           permissions: contents:read actions:read
-      - uses: actions/checkout@v6
+      - uses: ecmwf/ci-infrastructure/actions/checkout-under-test@main
         with:
           persist-credentials: false
           fetch-depth: 0
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
       - id: r
         uses: ecmwf/ci-infrastructure/actions/resolve-deps@main
         with:
@@ -100,10 +103,11 @@ jobs:
           private-key: ${{ secrets.CI_READER_APP_PRIVATE_KEY }}
           repositories: earthkit-data,earthkit-geo,earthkit-utils
           permissions: contents:read actions:read
-      - uses: actions/checkout@v6
+      - uses: ecmwf/ci-infrastructure/actions/checkout-under-test@main
         with:
           persist-credentials: false
           fetch-depth: 0
+          allow-unsafe-pr-checkout: ${{ github.event_name == 'pull_request_target' }}
       - name: Fetch resolved deps
         id: deps
         uses: ecmwf/ci-infrastructure/actions/fetch-deps@main
