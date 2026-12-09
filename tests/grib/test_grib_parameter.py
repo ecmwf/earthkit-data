@@ -18,6 +18,9 @@ from grib_fixtures import (
     load_grib_data,  # noqa: E402
 )
 
+from earthkit.data import from_source
+from earthkit.data.utils.testing import earthkit_remote_test_data_file
+
 
 @pytest.mark.parametrize("fl_type", FL_TYPES)
 def test_grib_parameter_1(fl_type):
@@ -252,9 +255,9 @@ def test_grib_parameter_wave_frequency_conversion(fl_type):
 @pytest.mark.parametrize("fl_type", FL_TYPES)
 def test_grib_parameter_lnsp_sp_standard_name(fl_type):
     # ecCodes has no cfName for lnsp (paramId 152), so it has no standard name: there is no special case
-    ds, _ = load_grib_data("ml_data.grib", fl_type, folder="data")
+    fl, _ = load_grib_data("ml_data.grib", fl_type, folder="data")
 
-    lnsp = [f for f in ds if f.parameter.variable() == "lnsp"]
+    lnsp = [f for f in fl if f.parameter.variable() == "lnsp"]
     assert len(lnsp) == 1
     f = lnsp[0]
     assert f.get("metadata.paramId") == 152
@@ -265,9 +268,9 @@ def test_grib_parameter_lnsp_sp_standard_name(fl_type):
     assert f.parameter.units() == "Numeric"
 
     # sp (paramId 134) has the cfName of ecCodes
-    ds, _ = load_grib_data("t-q-sp-132-137ml-era5.grib", fl_type, folder="data")
+    fl = from_source("url", earthkit_remote_test_data_file("xr_engine", "t-q-sp-132-137ml-era5.grib")).to_fieldlist()
 
-    sp = [f for f in ds if f.parameter.variable() == "sp"]
+    sp = [f for f in fl if f.parameter.variable() == "sp"]
     assert len(sp) == 1
     f = sp[0]
     assert f.get("metadata.paramId") == 134
