@@ -34,7 +34,7 @@ import xarray as xr
 import earthkit.data as ekd
 from earthkit.data.field.cf import decode_parametric_vertical, parse_formula_terms
 from earthkit.data.field.component.vertical import ParametricVertical, Vertical
-from earthkit.data.utils.testing import earthkit_test_data_file
+from earthkit.data.utils.testing import earthkit_remote_test_data_file
 
 NUMBER_OF_LEVELS = 137
 VARIABLES = ["lnsp", "q", "t"]
@@ -75,7 +75,7 @@ class Case(NamedTuple):
     levels: tuple
 
     def read(self):
-        return ekd.from_source("file", earthkit_test_data_file(self.name)).to_fieldlist()
+        return ekd.from_source("url", earthkit_remote_test_data_file("xr_engine", self.name)).to_fieldlist()
 
 
 CASE_LNSP_137 = Case("t-q-lnsp-137ml-era5.grib", 275, tuple(range(1, 138)))

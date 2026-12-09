@@ -20,11 +20,10 @@ import datetime
 
 import numpy as np
 import pytest
-import xarray as xr
 
 from earthkit.data import from_object, from_source
 from earthkit.data.field.component.vertical import ParametricVertical, Vertical
-from earthkit.data.utils.testing import earthkit_test_data_file
+from earthkit.data.utils.testing import earthkit_remote_test_data_file
 
 HYBRID = "atmosphere_hybrid_sigma_pressure_coordinate"
 NLEV = 49
@@ -36,14 +35,14 @@ TIME_STRS = ["1971-01-01T00:00", "1971-01-01T06:00"]
 @pytest.fixture(scope="module")
 def ds():
     """The dataset of the file, loaded in memory, so that it can be compared to the fields."""
-    return xr.load_dataset(earthkit_test_data_file("cmip-ml.nc"))
+    return from_source("url", earthkit_remote_test_data_file("cmip-ml.nc")).to_xarray()
 
 
 @pytest.fixture(scope="module", params=["nc", "xr"])
 def fl(request, ds):
     """The fieldlist read from the file ("nc") or from the opened xarray dataset ("xr")."""
     if request.param == "nc":
-        return from_source("file", earthkit_test_data_file("cmip-ml.nc")).to_fieldlist()
+        return from_source("url", earthkit_remote_test_data_file("cmip-ml.nc")).to_fieldlist()
     return from_object(ds).to_fieldlist()
 
 
