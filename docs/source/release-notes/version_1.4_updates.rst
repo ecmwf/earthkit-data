@@ -33,7 +33,7 @@ New Features
     - :ref:`/tutorials/geopoints/geopoints_to_file.ipynb`
     - :ref:`/tutorials/target/grib_to_geopoints.ipynb`
 
-- Added experimental support for building GRIB messages from MARS metadata to the GRIB encoder. The new ``mars_metadata`` argument of ``create_encoder("grib", ...)`` and of ``encode()`` takes a dictionary of MARS keys (e.g. ``class``, ``stream``, ``type``, ``date``, ``param``, ``levtype``, ``grid``). The `metkit <https://github.com/ecmwf/metkit>`_ package uses these keys and ``values`` to construct the message, without a template or input data (:pr:`1177`). See:
+- Added experimental support for building GRIB messages from MARS metadata to the GRIB encoder. The new ``mars_metadata`` argument of ``create_encoder("grib", ...)`` and of ``encode()``, which is keyword-only in the latter, takes a dictionary of MARS keys (e.g. ``class``, ``stream``, ``type``, ``date``, ``param``, ``levtype``, ``grid``). The `metkit <https://github.com/ecmwf/metkit>`_ package uses these keys and ``values`` to construct the message, without a template or input data (:pr:`1177`, :pr:`1254`). See:
 
     - :ref:`grib_encoder_mars`
     - :ref:`/tutorials/target/grib_encoder_mars.ipynb`
@@ -47,7 +47,8 @@ Changes
 - Refactored the internal handling of ``from_source()``: sources are now resolved from an explicit registry with cached plugin lookups and typed overloads. The names ``empty``, ``dummy-source``, ``virtual`` and ``virtual-directory`` are no longer accepted by ``from_source()`` and unknown source names now raise ``NameError: Source '<name>' does not exist.`` (:pr:`1169`)
 - The :ref:`data-sources-ads` source now honours the ``prompt`` argument (default ``True``): when it is set to ``False`` no credential prompt is issued and a ``FileNotFoundError`` is raised if ``~/.adsapirc`` does not exist (:pr:`1224`)
 - The extension of the cached file produced by the :ref:`data-sources-cds`, :ref:`data-sources-ads` and :ref:`data-sources-ewds` sources is now also taken from the ``data_format`` request option when ``format`` is not specified (:pr:`1224`)
-- The GRIB encoder implementation was refactored and ``GribEncoder`` moved to ``earthkit.data.encoders.grib.encoder``; the ``earthkit.data.encoders.grib.GribEncoder`` import path still works. The new ``mars_metadata`` argument was inserted into the signature of ``GribEncoder.encode()`` after ``metadata``, changing the meaning of the positional arguments from that point on; using keyword arguments is unaffected (:pr:`1177`)
+- The GRIB encoder implementation was refactored and ``GribEncoder`` moved to ``earthkit.data.encoders.grib.encoder``; the ``earthkit.data.encoders.grib.GribEncoder`` import path still works (:pr:`1177`)
+- Unsupported values of the GRIB encoder's ``template`` argument (e.g. a non-positive integer, a boolean, a float, a list or a dictionary) and a ``mars_metadata`` which is not a mapping, given either to ``GribEncoder.encode()`` or as a preset in its constructor, now raise a clear ``TypeError`` instead of failing later or with a misleading error. ``None`` is still accepted for both, and positive raw ecCodes handle integers, fields, handles and bytes are still valid templates (:pr:`1254`)
 
 Fixes
 ++++++++++++
