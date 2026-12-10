@@ -86,6 +86,15 @@ from_source
     * - :ref:`data-sources-zenodo`
       - retrieve data from a `Zenodo <https://zenodo.org/>`_ record
 
+  .. note::
+
+    All the sources above which retrieve files take the ``skip_unknown_warning`` option, described
+    in detail at the :ref:`file <data-sources-file>` source. It is not taken by the ``fdb``,
+    ``gribjump``, ``opendap``, ``sql`` and ``zarr`` sources, which always read data of a known
+    file type, and not by the ``multi``, ``forcings`` and ``list-of-dicts`` sources either, since
+    their inputs are already read data objects. None of these sources can generate the warning
+    the option hides.
+
 ----------------------------------
 
 .. _data-sources-file:
@@ -111,7 +120,8 @@ file
   :param merger: When None, an attempt is made to merge multiple inputs by their classes (using the nearest common class). When False, no merging is attempted (available from *version 1.3*). Otherwise ``merger`` specifies a custom merger (see details :ref:`here <mergers-details>`), which is used in a lazy way when conversion to fieldlst, Xarray or pandas is requested. For further details about the merging process consult the :ref:`mergers` section.
   :type merger: None, False, object, callable, str, or tuple
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Directories and archives are supported. Stream based access is only available for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`. *New in version 0.11.0*
-  :param bool skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
 
   The ``path`` can be used in a flexible way:
@@ -182,6 +192,8 @@ file-pattern
   :param tuple \*args: Specify the values to substitute into the parameters ``pattern``. Each parameter can be a list/tuple or a single value.
   :param hive_partitioning: Control how the ``pattern`` is interpreted. See details below.
   :type hive_partitioning: bool
+  :param skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the parameter values
 
   The actual behaviour and the type of the returned object depend on ``hive_partitioning``:
@@ -306,7 +318,8 @@ url
   :param filter: A filter passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param merger: A merger passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param bool split: If ``True`` and multiple URLs are provided, each URL is downloaded into its own target file instead of merging all the URLs into a single target file. Has no effect when a single URL is given. Cannot be used together with ``stream=True``. Default is ``False``. *New in version 1.3.0*
-  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. This also applies when ``stream=True``. Default is ``False``. *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments.
 
   .. code-block:: python
@@ -362,6 +375,8 @@ url-pattern
   for the *file* and *url* data sources above.
 
   :param bool sort_urls: Whether to sort the generated URLs before downloading. Defaults to ``False``.
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`url <data-sources-url>` source.
 
   .. code-block:: python
@@ -405,7 +420,8 @@ sample
 
   :param name_or_path: Input file name(s) or relative path(s) to the root of the remote storage folder.
   :type name_or_path: str, list, tuple
-  :param bool skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``False``. *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   .. code-block:: python
 
@@ -432,7 +448,8 @@ stream
 
   :param stream: The stream(s)
   :type stream: stream, list, tuple
-  :param bool skip_unknown_warning: If ``True``, the warning stating that stream data has an unknown type and no reader is available for it is not logged. Applies to each stream when a list of streams is specified. Streams that cannot be read are still skipped, they just do not generate a warning. Default is ``False``. *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that stream data has an unknown type and no reader is available for it is not logged. Applies to each stream when a list of streams is specified. Streams that cannot be read are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   In the examples below, for simplicity, we create a file stream from a GRIB file. By default :ref:`from_source() <data-sources-stream>` returns an object that can only be used as an iterator.
 
@@ -502,6 +519,9 @@ memory
   Read data from a memory buffer.
 
   Currently it only works for a ``buffer`` storing GRIB or BUFR data or a single CoverageJson object. The result can be converted to a FieldList (for GRIB) or FeatureList (for BUFR) storing all the data in memory.
+
+  :param skip_unknown_warning: If ``True``, the warning stating that the data in the buffer has an unknown type and no reader is available for it is not logged. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   .. code-block:: python
 
@@ -615,6 +635,8 @@ ads
   :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.adsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.adsapirc`` does not exist.
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
@@ -683,6 +705,8 @@ cds
     - no cdsapi_ RC file exists at the default location ``~/.cdsapirc``
     - no cdsapi_ RC file exists at the location specified via the ``CDSAPI_RC`` environment variable
     - no credentials specified via the ``CDSAPI_URL`` and ``CDSAPI_KEY`` environment variables
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
@@ -737,6 +761,8 @@ cmems
   :type request: dict, list/tuple of dicts
   :param bool prompt: when True (default), ask the user to provide the credentials when they are not available. See
           the credentials note below.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   The request is passed to the ``subset`` function of the copernicusmarine_ package. The full list of options can be
   found in the `Copernicus Marine Toolbox documentation`_.
@@ -808,7 +834,8 @@ ecfs
     This service is only available at ECMWF.
 
   :param str path: The path to read. It must start with ``ec:`` followed by the path to the file to retrieve.
-  :param bool skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``False``. *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`file source <data-sources-file>` that reads the retrieved data.
 
 
@@ -831,6 +858,8 @@ ecmwf-open-data
   :param str source: Either the name of the server to contact or a fully qualified URL. Possible values are "ecmwf" to access ECMWF's servers, or "azure" to access data hosted on Microsoft's Azure. Default is "ecmwf".
   :param str model: Name of the model that produced the data. Use "ifs" for the physics-driven model and "aifs" for the data-driven model. Please note that "aifs" is currently experimental and only produces a small subset of fields. Default is "ifs".
   :param str resol: The resolution of the data (e.g. "0p25"). It is passed to the ``ecmwf.opendata.Client``. It can also be specified in the request, in which case the value in the request overrides this value. Default is "0p25". *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments. Keyword arguments whose names match the options of the ``ecmwf.opendata.Client`` constructor (e.g. ``maximum_retries``, ``retry_after``, ``use_server_retry_after``, ``verify``, ``beta``) are passed to the client. The ``source``, ``model`` and ``resol`` arguments are not affected by this, they remain separate arguments of ``from_source()``. Any other keyword arguments are still accepted as request keys, but this is discouraged and will be removed in a future version; please use ``request`` instead.
 
   By default, earthkit-data passes ``preserve_request_order=True`` to the client, unless it is specified explicitly. The full list of client options and their meaning can be found in the `ecmwf-opendata documentation <https://github.com/ecmwf/ecmwf-opendata>`__. Please note that the retry options (``maximum_retries``, ``retry_after`` and ``use_server_retry_after``) require ecmwf-opendata 0.3.34 or later. By default, ecmwf-opendata retries failed requests up to 500 times, waiting 120 seconds between attempts (or the time suggested by the server), which can result in very long waits. These options can be used to change this behaviour.
@@ -891,6 +920,8 @@ ewds
   :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. It may contain the :ref:`split_on <split_on>` key. This argument is required and can only be specified by keyword, i.e. the request cannot be given as positional arguments or as separate keyword arguments.
   :type request: dict, list/tuple of dicts
   :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.ewdsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.ewdsapirc`` does not exist.
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
   also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Note that the output format is
@@ -1161,6 +1192,8 @@ mars
       - dict specifying the "stdout" or/and the "stderr" kwargs for Pythons's ``subrocess.run()`` method
 
   :type log: str, None, callable, dict
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
@@ -1237,6 +1270,8 @@ polytope
   :param request: Specify the request as a dictionary or a list/tuple of dicts. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments, these can include options passed to the polytope-client_. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   The following logic is applied to build the **requests**:
@@ -1301,6 +1336,8 @@ s3
   :param str aws_secret_access_key: The AWS secret access key. Can be overridden in a request. Used when ``anon=False``.
   :param str aws_token: The AWS token only used for AWS Security Token Service (AWS STS) temporary credentials. Can be overridden in a request. Used when ``anon=False``.
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
 
   A **request** is a dictionary describing a single or multiple objects in a given bucket. It has the following format:
@@ -1445,6 +1482,8 @@ wekeo
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
@@ -1499,6 +1538,8 @@ wekeo-cds
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. include:: ../misc/request_args.rst
@@ -1573,6 +1614,8 @@ zenodo
   :type identifier: int, str
   :param filter: the files to select from the record. Accepts a glob pattern that is matched against the file names in the record, a callable or an explicit list of file names to select. A callable is called with each file name in the record and should return a boolean. By default, all files in the record are selected.
   :type filter: str, callable, sequence of str, None
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: other keyword arguments passed to the :ref:`url <data-sources-url>` source.
 
 

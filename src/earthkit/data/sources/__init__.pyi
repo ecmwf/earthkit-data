@@ -55,6 +55,7 @@ def from_source(
     filter: Filter = None,
     merger: Any = None,
     hive_partitioning: bool = False,
+    skip_unknown_warning: bool | None = None,
     **pattern_values: Any,
 ) -> Data: ...
 @overload
@@ -93,6 +94,7 @@ def from_source(
     filter: Filter = None,
     merger: Any = None,
     force: Force = False,
+    skip_unknown_warning: bool | None = None,
     **pattern_values: Any,
 ) -> Data: ...
 @overload
@@ -135,7 +137,9 @@ def from_source(
     **kwargs: Any,
 ) -> Data: ...
 @overload
-def from_source(name: Literal["memory"], buf: Union[bytes, bytearray], **kwargs: Any) -> Data: ...
+def from_source(
+    name: Literal["memory"], buf: Union[bytes, bytearray], *, skip_unknown_warning: bool | None = None, **kwargs: Any
+) -> Data: ...
 @overload
 def from_source(
     name: Literal["forcings"],
@@ -157,6 +161,7 @@ def from_source(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -166,6 +171,7 @@ def from_source(
     *,
     request: Request,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
 ) -> Data: ...
 @overload
 def from_source(
@@ -174,6 +180,7 @@ def from_source(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -183,6 +190,7 @@ def from_source(
     *,
     request: Request,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
 ) -> Data: ...
 @overload
 def from_source(
@@ -211,6 +219,7 @@ def from_source(
     source: str = "ecmwf",
     model: str = "ifs",
     request: Request | None = None,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -244,6 +253,7 @@ def from_source(
     request: Request | None = None,
     prompt: bool = True,
     log: Union[str, Callable, dict, None] = "default",
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -258,6 +268,7 @@ def from_source(
     address: str | None = None,
     user_email: str | None = None,
     user_key: str | None = None,
+    skip_unknown_warning: bool | None = None,
     **client_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -269,6 +280,7 @@ def from_source(
     aws_access_key: str | None = None,
     aws_secret_access_key: str | None = None,
     aws_token: str | None = None,
+    skip_unknown_warning: bool | None = None,
     **kwargs: Any,
 ) -> Data: ...
 @overload
@@ -278,6 +290,7 @@ def from_source(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -287,6 +300,7 @@ def from_source(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
 @overload
@@ -300,5 +314,12 @@ def from_source(
 ) -> Data: ...
 @overload
 def from_source(name: Literal["zarr"], path: str, **kwargs: Any) -> Data: ...
-def from_source(name: Literal["zenodo"], identifier, filter=None, **kwargs) -> Data: ...
+def from_source(
+    name: Literal["zenodo"],
+    identifier,
+    filter=None,
+    *,
+    skip_unknown_warning: bool | None = None,
+    **kwargs,
+) -> Data: ...
 def from_source_lazily(name, *args, **kwargs): ...

@@ -595,12 +595,15 @@ def test_cmems_signature():
     import inspect
 
     params = inspect.signature(cm_source.CMEMSRetriever.__init__).parameters
-    assert list(params) == ["self", "dataset", "request", "prompt"]
+    assert list(params) == ["self", "dataset", "request", "prompt", "skip_unknown_warning"]
     assert params["dataset"].kind is inspect.Parameter.POSITIONAL_OR_KEYWORD
     assert params["request"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["request"].default is inspect.Parameter.empty
     assert params["prompt"].kind is inspect.Parameter.KEYWORD_ONLY
     assert params["prompt"].default is True
+    # the option is a named parameter, so it is never part of the request
+    assert params["skip_unknown_warning"].kind is inspect.Parameter.KEYWORD_ONLY
+    assert params["skip_unknown_warning"].default is None
 
 
 def test_cmems_positional_request_rejected(cm_cache, credentials_in_env, no_subset):
@@ -615,6 +618,83 @@ def test_cmems_extra_kwargs_rejected(cm_cache, credentials_in_env, no_subset):
         cm_source.CMEMSRetriever(DATASET, request=make_source(), variables=["thetao"])
     with pytest.raises(TypeError):
         from_source("cmems", DATASET, request=make_source(), dataset_version="202511")
+
+    # taking skip_unknown_warning by name does not open the source to other options
+    with pytest.raises(TypeError):
+        cm_source.CMEMSRetriever(DATASET, request=make_source(), skip_unknown_warning=True, variables=["thetao"])
+
+
+@pytest.mark.parametrize("value", [True, False], ids=["on", "off"])
+def test_cmems_skip_unknown_warning_is_a_source_option(fake_subset, cm_cache, credentials_in_env, value):
+    # the option is taken by name and only sets the attribute: it is never part of the
+    # request the library receives
+    source = cm_source.CMEMSRetriever(DATASET, request=make_source(), skip_unknown_warning=value)
+    assert source.skip_unknown_warning is value
+
+    assert len(fake_subset.calls) == 1
+    for key in ("skip_unknown_warning", "skip_warning"):
+        assert key not in fake_subset.calls[0]
+
+
+def test_cmems_skip_unknown_warning_unset_is_false(fake_subset, cm_cache, credentials_in_env):
+    # None is the default of the from_source helper, which does not forward the option:
+    # the flag is off and the warning is logged
+    source = cm_source.CMEMSRetriever(DATASET, request=make_source())
+    assert source.skip_unknown_warning is False
+
+
+@pytest.fixture
+def recorded_files(monkeypatch):
+    """Record the option value of every :class:`File` source that is created.
+
+    The files themselves are the ones the retriever downloaded, so what is
+    recorded here is what the readers of a cmems result are given.
+    """
+    from earthkit.data.sources.file import File
+
+    not_given = object()
+    seen = []
+
+    class RecordingFile(File):
+        def __init__(self, *args, **kwargs):
+            seen.append(kwargs.get("skip_unknown_warning", not_given))
+            super().__init__(*args, **kwargs)
+
+    monkeypatch.setattr("earthkit.data.sources.file.File", RecordingFile)
+    return seen
+
+
+@pytest.mark.parametrize(
+    "value,expected",
+    [(True, True), (False, False), (None, False)],
+    ids=["on", "off", "unset"],
+)
+def test_cmems_forwards_the_option_to_the_files_it_reads(
+    fake_subset, cm_cache, credentials_in_env, recorded_files, value, expected
+):
+    # the download of each request is read by a file source, and a file source is
+    # where the readers look for the flag: cmems is a FileSource, so the value it
+    # was given is the value its children are created with
+    from_source(
+        "cmems",
+        DATASET,
+        request=[make_source(), make_source(variables=["so"])],
+        skip_unknown_warning=value,
+    )
+
+    # None is the default of the helper, which does not forward the option, and the
+    # retriever turns it into the flag being off. The two files are the two requests,
+    # and from_source() has already mutated the retriever into them.
+    assert len(fake_subset.calls) == 2
+    assert recorded_files == [expected, expected]
+
+
+def test_cmems_deprecated_option_not_accepted(cm_cache, credentials_in_env, no_subset):
+    # cmems never had the deprecated skip_warning option: it is not accepted here
+    with pytest.raises(TypeError):
+        from_source("cmems", DATASET, request=make_source(), skip_warning=True)
+    with pytest.raises(TypeError):
+        cm_source.CMEMSRetriever(DATASET, request=make_source(), skip_warning=True)
 
 
 def test_cmems_missing_request_rejected(cm_cache, credentials_in_env, no_subset):

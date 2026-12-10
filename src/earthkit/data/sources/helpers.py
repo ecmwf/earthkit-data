@@ -148,12 +148,19 @@ def _from_file_pattern(
     filter: Filter = None,
     merger: Any = None,
     hive_partitioning: bool = False,
+    skip_unknown_warning: bool | None = None,
     **pattern_values: Any,
 ) -> Data:
     from earthkit.data.sources.file_pattern import FilePattern
 
     src = FilePattern(
-        pattern, *args, filter=filter, merger=merger, hive_partitioning=hive_partitioning, **pattern_values
+        pattern,
+        *args,
+        filter=filter,
+        merger=merger,
+        hive_partitioning=hive_partitioning,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **pattern_values,
     )
     return _to_data(src, "file-pattern")
 
@@ -223,11 +230,20 @@ def _from_url_pattern(
     filter: Filter = None,
     merger: Any = None,
     force: Force = False,
+    skip_unknown_warning: bool | None = None,
     **pattern_values: Any,
 ) -> Data:
     from earthkit.data.sources.url_pattern import UrlPattern
 
-    src = UrlPattern(pattern, *args, filter=filter, merger=merger, force=force, **pattern_values)
+    src = UrlPattern(
+        pattern,
+        *args,
+        filter=filter,
+        merger=merger,
+        force=force,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **pattern_values,
+    )
     return _to_data(src, "url-pattern")
 
 
@@ -316,10 +332,16 @@ def _from_stream(
     return _to_data(src, "stream")
 
 
-def _from_memory(buf: Union[bytes, bytearray], **kwargs: Any) -> Data:
+def _from_memory(
+    buf: Union[bytes, bytearray],
+    *,
+    skip_unknown_warning: bool | None = None,
+    **kwargs: Any,
+) -> Data:
     from earthkit.data.sources.memory import MemorySource
 
-    return _to_data(MemorySource(buf, **kwargs), "memory")
+    src = MemorySource(buf, **_given(skip_unknown_warning=skip_unknown_warning), **kwargs)
+    return _to_data(src, "memory")
 
 
 def _from_forcings(
@@ -383,11 +405,19 @@ def _from_ads(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.ads import ADSRetriever
 
-    src = ADSRetriever(dataset, *args, request=request, prompt=prompt, **request_kwargs)
+    src = ADSRetriever(
+        dataset,
+        *args,
+        request=request,
+        prompt=prompt,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "ads")
 
 
@@ -396,10 +426,11 @@ def _from_ewds(
     *,
     request: Request,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
 ) -> Data:
     from earthkit.data.sources.ewds import EWDSRetriever
 
-    src = EWDSRetriever(dataset, request=request, prompt=prompt)
+    src = EWDSRetriever(dataset, request=request, prompt=prompt, **_given(skip_unknown_warning=skip_unknown_warning))
     return _to_data(src, "ewds")
 
 
@@ -408,11 +439,19 @@ def _from_cds(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.cds import CDSRetriever
 
-    src = CDSRetriever(dataset, *args, request=request, prompt=prompt, **request_kwargs)
+    src = CDSRetriever(
+        dataset,
+        *args,
+        request=request,
+        prompt=prompt,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "cds")
 
 
@@ -421,10 +460,11 @@ def _from_cmems(
     *,
     request: Request,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
 ) -> Data:
     from earthkit.data.sources.cmems import CMEMSRetriever
 
-    src = CMEMSRetriever(dataset, request=request, prompt=prompt)
+    src = CMEMSRetriever(dataset, request=request, prompt=prompt, **_given(skip_unknown_warning=skip_unknown_warning))
     return _to_data(src, "cmems")
 
 
@@ -476,11 +516,19 @@ def _from_ecmwf_open_data(
     source: str = "ecmwf",
     model: str = "ifs",
     request: Request | None = None,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.ecmwf_open_data import EODRetriever
 
-    src = EODRetriever(*args, source=source, model=model, request=request, **request_kwargs)
+    src = EODRetriever(
+        *args,
+        source=source,
+        model=model,
+        request=request,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "ecmwf-open-data")
 
 
@@ -538,11 +586,19 @@ def _from_mars(
     request: Request | None = None,
     prompt: bool = True,
     log: Union[str, Callable, dict, None] = "default",
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.mars import MARSRetriever
 
-    src = MARSRetriever(*args, request=request, prompt=prompt, log=log, **request_kwargs)
+    src = MARSRetriever(
+        *args,
+        request=request,
+        prompt=prompt,
+        log=log,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "mars")
 
 
@@ -560,6 +616,7 @@ def _from_polytope(
     address: str | None = None,
     user_email: str | None = None,
     user_key: str | None = None,
+    skip_unknown_warning: bool | None = None,
     **client_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.polytope import Polytope
@@ -570,7 +627,7 @@ def _from_polytope(
         *args,
         request=request,
         stream=stream,
-        **_given(address=address, user_email=user_email, user_key=user_key),
+        **_given(address=address, user_email=user_email, user_key=user_key, skip_unknown_warning=skip_unknown_warning),
         **client_kwargs,
     )
     return _to_data(src, "polytope")
@@ -583,6 +640,7 @@ def _from_s3(
     aws_access_key: str | None = None,
     aws_secret_access_key: str | None = None,
     aws_token: str | None = None,
+    skip_unknown_warning: bool | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.s3 import S3Source
@@ -594,6 +652,7 @@ def _from_s3(
         aws_access_key=aws_access_key,
         aws_secret_access_key=aws_secret_access_key,
         aws_token=aws_token,
+        **_given(skip_unknown_warning=skip_unknown_warning),
         **kwargs,
     )
     return _to_data(src, "s3")
@@ -604,11 +663,19 @@ def _from_wekeo(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.wekeo import WekeoRetriever
 
-    src = WekeoRetriever(dataset, *args, request=request, prompt=prompt, **request_kwargs)
+    src = WekeoRetriever(
+        dataset,
+        *args,
+        request=request,
+        prompt=prompt,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "wekeo")
 
 
@@ -617,11 +684,19 @@ def _from_wekeo_cds(
     *args: Request,
     request: Request | None = None,
     prompt: bool = True,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.wekeo_cds import WekeoCDSRetriever
 
-    src = WekeoCDSRetriever(dataset, *args, request=request, prompt=prompt, **request_kwargs)
+    src = WekeoCDSRetriever(
+        dataset,
+        *args,
+        request=request,
+        prompt=prompt,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+        **request_kwargs,
+    )
     return _to_data(src, "wekeo-cds")
 
 
@@ -637,8 +712,8 @@ def _from_sql(url: str, sql: str) -> Data:
     return _to_data(SQLSource(url, sql), "sql")
 
 
-def _from_zenodo(identifier, filter=None, **kwargs) -> Data:
+def _from_zenodo(identifier, filter=None, *, skip_unknown_warning: bool | None = None, **kwargs) -> Data:
 
     from earthkit.data.sources.zenodo import Zenodo
 
-    return _to_data(Zenodo(identifier, filter, **kwargs), "zenodo")
+    return _to_data(Zenodo(identifier, filter, **_given(skip_unknown_warning=skip_unknown_warning), **kwargs), "zenodo")
