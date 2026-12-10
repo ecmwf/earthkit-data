@@ -20,18 +20,14 @@ child sources of an archive twice, once by name and once in the keyword argument
 them. It must also not be left over in the keyword arguments a reader gets, which would warn that
 the argument "has no effect".
 
-The older ``skip_warning`` option is deprecated in its favour: a call to :func:`from_source` that
-passes it warns once, points at the caller and means the same as ``skip_unknown_warning``, so it
-too never reaches a reader.
-
 Since 1.4 the option is also taken by every other source that retrieves a file: ``cds``, ``ads``,
 ``ewds``, ``wekeo``, ``wekeo-cds``, ``cmems``, ``ecmwf-open-data``, ``mars``, ``polytope``, ``s3``,
-``zenodo``, ``file-pattern``, ``url-pattern`` and ``memory``. For these the helper signature has no
-``skip_warning``, the option is never part of a request sent to a server or of the keyword
-arguments given to a client library, and the sources that hand the data to another source pass the
-option on to it. For ``cds``, ``ads`` and ``ewds`` the default ``None`` means "automatic": the
-warning is hidden when every request names a format, and ``True``/``False`` override that. For all
-the others ``None`` means "not set" and the warning is logged.
+``zenodo``, ``file-pattern``, ``url-pattern`` and ``memory``. For these the option is never part of
+a request sent to a server or of the keyword arguments given to a client library, and the sources
+that hand the data to another source pass the option on to it. For ``cds``, ``ads`` and ``ewds`` the
+default ``None`` means "automatic": the warning is hidden when every request names a format, and
+``True``/``False`` override that. For all the others ``None`` means "not set" and the warning is
+logged.
 
 All of this is offline: the ``url`` tests use ``file://`` urls, the ``sample`` tests point the
 sample data root at a temporary directory, the ``ecfs`` tests replace the "ecp" command and the
@@ -91,9 +87,6 @@ UNKNOWN_STREAM = "Unknown stream data type"
 UNKNOWN_MEMORY = "Unknown memory data type"
 
 OPTION = "skip_unknown_warning"
-DEPRECATED_OPTION = "skip_warning"
-
-DEPRECATION = "'skip_warning' is deprecated, use 'skip_unknown_warning' instead"
 
 GRIB = "a.grib"
 UNKNOWN_FILE = "unknown.bin"
@@ -106,16 +99,6 @@ SOURCES = [
     "file",
     pytest.param("url", marks=needs_file_url),
     pytest.param("sample", marks=needs_file_url),
-]
-
-# The sources listing the deprecated skip_warning, with the warning each of them logs for data
-# no reader can open.
-DEPRECATED_CASES = [
-    ("file", UNKNOWN),
-    pytest.param("url", UNKNOWN, marks=needs_file_url),
-    pytest.param("sample", UNKNOWN, marks=needs_file_url),
-    ("stream", UNKNOWN_STREAM),
-    ("ecfs", UNKNOWN),
 ]
 
 # Archive to build in the data directory, and the number of "Unknown file type" warnings
@@ -217,10 +200,6 @@ def user_warnings(recwarn):
     return [str(w.message) for w in recwarn if issubclass(w.category, UserWarning)]
 
 
-def deprecations(recwarn):
-    return [w for w in recwarn if issubclass(w.category, DeprecationWarning) and DEPRECATION in str(w.message)]
-
-
 def option_kwargs(skip, option="skip_unknown_warning"):
     return {} if skip is None else {option: skip}
 
@@ -305,12 +284,6 @@ def test_the_option_is_listed_for_the_source(source):
     assert "skip_unknown_warning" in inspect.signature(HELPER_FOR_SOURCE[source]).parameters
 
 
-@pytest.mark.parametrize("source", sorted(HELPER_FOR_SOURCE))
-def test_the_deprecated_option_is_still_listed_for_the_source(source):
-    # skip_warning is deprecated, not removed: it is still an option from_source takes
-    assert "skip_warning" in inspect.signature(HELPER_FOR_SOURCE[source]).parameters
-
-
 def test_the_option_is_listed_in_the_type_stub():
     # The stub file mirrors the helper signatures, but it is never imported: check its text.
     stub = type_stub()
@@ -318,7 +291,6 @@ def test_the_option_is_listed_in_the_type_stub():
     for source in sorted(HELPER_FOR_SOURCE):
         overload = stub.split(f'Literal["{source}"]')[1].split("-> Data")[0]
         assert "skip_unknown_warning" in overload, source
-        assert "skip_warning" in overload, source
 
 
 def type_stub():
@@ -396,7 +368,6 @@ def test_stream_source_takes_the_option(offline_cache):
     src = StreamSource(unknown_stream(), skip_unknown_warning=True)
     assert src.skip_unknown_warning is True
     assert "skip_unknown_warning" not in src._kwargs
-    assert "skip_warning" not in src._kwargs
 
 
 def test_stream_from_file(data_dir, offline_cache, caplog):
@@ -465,87 +436,12 @@ def test_stream_of_a_known_format_gets_no_leftover_arguments(skip, data_dir, off
     assert user_warnings(recwarn) == []
 
 
-@pytest.mark.parametrize("source,warning", DEPRECATED_CASES)
-@pytest.mark.parametrize("value", [True, False], ids=["true", "false"])
-def test_skip_warning_is_deprecated(
-    source,
-    warning,
-    value,
-    data_dir,
-    sample_root,
-    offline_cache,
-    fake_url_stream,
-    fake_ecfs,
-    caplog,
-    recwarn,
-):
-    # once per from_source() call, whatever the source or the value, and it means exactly what
-    # skip_unknown_warning means
-    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
-        from_source(source, source_arg(source, data_dir, UNKNOWN_FILE), skip_warning=value)
-
-    warns = deprecations(recwarn)
-    assert len(warns) == 1, [str(w.message) for w in warns]
-    assert str(warns[0].message) == DEPRECATION
-    # pointing at this call, not at the internals that raise it
-    assert os.path.basename(warns[0].filename) == os.path.basename(__file__)
-    assert n_unknown_logs(caplog, warning) == (0 if value else 1)
-
-
-@pytest.mark.parametrize("old,new,n", [(True, False, 0), (False, True, 0), (True, True, 0), (False, False, 1)])
-def test_both_options(old, new, n, data_dir, offline_cache, caplog, recwarn):
-    # the flag is on when either option is on, and the deprecated one warns all the same
-    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
-        from_source("file", source_arg("file", data_dir, UNKNOWN_FILE), skip_warning=old, skip_unknown_warning=new)
-
-    assert n_unknown_logs(caplog) == n
-    assert len(deprecations(recwarn)) == 1
-
-
-@pytest.mark.parametrize("source", SOURCES)
-@pytest.mark.parametrize("name", [GRIB, "mixed.zip"])
-def test_deprecated_option_gets_no_leftover_arguments(
-    source, name, data_dir, sample_root, offline_cache, caplog, recwarn
-):
-    # skip_warning used to stay in the keyword arguments handed to every reader, including those
-    # of the members of an archive, which warn that the argument has no effect
-    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
-        ds = from_source(source, source_arg(source, data_dir, name), skip_warning=True)
-
-    assert user_warnings(recwarn) == []
-    # once, not once per member of the archive
-    assert len(deprecations(recwarn)) == 1
-    assert n_unknown_logs(caplog) == 0
-    assert len(ds.to_fieldlist()) == 2
-
-
-def test_map_skip_warning():
-    from earthkit.data.sources.helpers import _map_skip_warning
-
-    # not given at all: no warning, and None keeps the option out of the source arguments
-    assert _map_skip_warning(None, None) is None
-    assert _map_skip_warning(None, True) is True
-    assert _map_skip_warning(None, False) is False
-
-    with warnings.catch_warnings(record=True) as recwarn:
-        warnings.simplefilter("always")
-        # a True value of either option turns the flag on; the deprecated one still warns
-        assert _map_skip_warning(True, None) is True
-        assert _map_skip_warning(True, False) is True
-        assert _map_skip_warning(True, True) is True
-        assert _map_skip_warning(False, True) is True
-        assert _map_skip_warning(False, False) is False
-
-    assert [str(w.message) for w in recwarn] == [DEPRECATION] * 5
-    assert [w.category for w in recwarn] == [DeprecationWarning] * 5
-
-
 # ---------------------------------------------------------------------------------------------
 # The sources that took the option in 1.4: their helpers, the type stub and the requests they send
 # ---------------------------------------------------------------------------------------------
 
-# The helpers of the sources that came with the option later. Unlike the five sources above they
-# never had the deprecated skip_warning, so they must not list it either.
+# The helpers of the sources that came with the option later: the option is the only one
+# from_source takes for them.
 NEW_HELPER_FOR_SOURCE = {
     "ads": _from_ads,
     "cds": _from_cds,
@@ -574,12 +470,6 @@ def test_the_option_is_listed_for_the_new_sources(source):
 
 
 @pytest.mark.parametrize("source", sorted(NEW_HELPER_FOR_SOURCE))
-def test_the_deprecated_option_is_not_listed_for_the_new_sources(source):
-    # these sources were never given skip_warning: only the option replacing it is an argument
-    assert DEPRECATED_OPTION not in inspect.signature(NEW_HELPER_FOR_SOURCE[source]).parameters
-
-
-@pytest.mark.parametrize("source", sorted(NEW_HELPER_FOR_SOURCE))
 def test_the_option_is_listed_in_the_type_stub_for_the_new_sources(source):
     from earthkit.data.sources import POSSIBLE_SOURCES
 
@@ -589,7 +479,6 @@ def test_the_option_is_listed_in_the_type_stub_for_the_new_sources(source):
     # The stub file mirrors the helper signatures, but it is never imported: check its text.
     overload = type_stub().split(f'Literal["{source}"]')[1].split("-> Data")[0]
     assert OPTION in overload, source
-    assert DEPRECATED_OPTION not in overload, source
 
 
 class FakeService:
@@ -726,7 +615,6 @@ def test_the_option_is_never_sent_to_the_server(source, skip, fake_remote, offli
     for request in client.requests:
         keys = request_keys(request)
         assert OPTION not in keys, keys
-        assert DEPRECATED_OPTION not in keys, keys
 
 
 # The three remote sources whose retrieval is not a cds request: wekeo and wekeo-cds go through
@@ -945,7 +833,6 @@ def test_polytope_option_reaches_neither_the_client_nor_the_request(
         for key in ("client_kwargs", "request"):
             keys = request_keys(retrieval[key])
             assert OPTION not in keys, (key, retrieval)
-            assert DEPRECATED_OPTION not in keys, (key, retrieval)
 
 
 @pytest.mark.parametrize("stream", [True, False], ids=["stream", "download"])
@@ -1031,7 +918,6 @@ def test_zenodo_forwards_the_option(skip, fake_zenodo_api, captured_sources, off
         # not given at all: the helper keeps the option out of the arguments of the MultiUrl,
         # which then leaves it to the Url children, where it is not set either
         assert OPTION not in kwargs, kwargs
-        assert DEPRECATED_OPTION not in kwargs, kwargs
     else:
         assert kwargs[OPTION] is skip, kwargs
 
@@ -1151,7 +1037,6 @@ def test_memory_option_is_not_left_over_for_the_readers():
             from_source("memory", unknown_bytes(), skip_unknown_warning=True)
         except TypeError as e:
             assert OPTION not in str(e), str(e)
-            assert DEPRECATED_OPTION not in str(e), str(e)
 
     assert [w for w in recwarn if issubclass(w.category, UserWarning)] == []
 

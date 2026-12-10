@@ -9,8 +9,6 @@
 
 from __future__ import annotations
 
-import inspect
-import warnings
 from typing import TYPE_CHECKING, Any, Callable, Literal, Union
 
 from earthkit.data.sources.utils import _from_source_instance
@@ -38,53 +36,6 @@ def _given(**kwargs: Any) -> dict[str, Any]:
     return {k: v for k, v in kwargs.items() if v is not None}
 
 
-SKIP_WARNING_DEPRECATED = "'skip_warning' is deprecated, use 'skip_unknown_warning' instead"
-
-
-def _map_skip_warning(skip_warning: bool | None, skip_unknown_warning: bool | None) -> bool | None:
-    """Turn the deprecated ``skip_warning`` option into ``skip_unknown_warning``.
-
-    Called by the :func:`from_source` helpers of the five sources listing ``skip_warning``, which
-    is the only mapping between the two: one call to :func:`from_source` warns once, whatever the
-    value, and the deprecated option never reaches a source or a reader.
-
-    Parameters
-    ----------
-    skip_warning: bool or None
-        The deprecated option. ``None`` means it was not given at all.
-    skip_unknown_warning: bool or None
-        The option replacing it.
-
-    Returns
-    -------
-    bool or None
-        ``skip_unknown_warning``, with a True ``skip_warning`` OR-ed into it. ``None`` when
-        neither was given, which keeps the option out of the keyword arguments.
-
-    Warns
-    -----
-    DeprecationWarning
-        When ``skip_warning`` is given, whatever its value.
-    """
-    if skip_warning is None:
-        return skip_unknown_warning
-
-    # Point the warning at the code calling into this package: count the frames of
-    # earthkit.data between warnings.warn() and the first foreign one.
-    level = 1
-    frame = inspect.currentframe()
-    while frame is not None:
-        name = frame.f_globals.get("__name__", "")
-        if name != "earthkit.data" and not name.startswith("earthkit.data."):
-            break
-        level += 1
-        frame = frame.f_back
-
-    warnings.warn(SKIP_WARNING_DEPRECATED, DeprecationWarning, stacklevel=level)
-
-    return bool(skip_unknown_warning) or bool(skip_warning)
-
-
 def _to_data(src: Source, name: str) -> Data:
     # The name must be set after the source is created, since some sources use the
     # class-derived name as the cache owner when retrieving data in __init__
@@ -109,14 +60,11 @@ def _from_file(
     grib_handle_cache_size: int | None = None,
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
-    skip_warning: bool | None = None,
     skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.file import File
-
-    skip_unknown_warning = _map_skip_warning(skip_warning, skip_unknown_warning)
 
     src = File(
         path,
@@ -186,14 +134,11 @@ def _from_url(
     grib_handle_cache_size: int | None = None,
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
-    skip_warning: bool | None = None,
     skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.url import Url
-
-    skip_unknown_warning = _map_skip_warning(skip_warning, skip_unknown_warning)
 
     src = Url(
         url,
@@ -268,14 +213,11 @@ def _from_sample(
     grib_handle_cache_size: int | None = None,
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
-    skip_warning: bool | None = None,
     skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.sample import Sample
-
-    skip_unknown_warning = _map_skip_warning(skip_warning, skip_unknown_warning)
 
     # Sample passes its keyword arguments on to the url source
     src = Sample(
@@ -311,14 +253,11 @@ def _from_stream(
     stream: Any,
     *,
     use_grib_metadata_cache: bool | None = None,
-    skip_warning: bool | None = None,
     skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.stream import StreamSource
-
-    skip_unknown_warning = _map_skip_warning(skip_warning, skip_unknown_warning)
 
     src = StreamSource(
         stream,
@@ -481,14 +420,11 @@ def _from_ecfs(
     grib_handle_cache_size: int | None = None,
     use_grib_metadata_cache: bool | None = None,
     positions: Any = None,
-    skip_warning: bool | None = None,
     skip_unknown_warning: bool | None = None,
     content_type: str | None = None,
     **kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.ecfs import ECFSRetriever
-
-    skip_unknown_warning = _map_skip_warning(skip_warning, skip_unknown_warning)
 
     src = ECFSRetriever(
         url,

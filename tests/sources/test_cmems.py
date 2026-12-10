@@ -632,8 +632,7 @@ def test_cmems_skip_unknown_warning_is_a_source_option(fake_subset, cm_cache, cr
     assert source.skip_unknown_warning is value
 
     assert len(fake_subset.calls) == 1
-    for key in ("skip_unknown_warning", "skip_warning"):
-        assert key not in fake_subset.calls[0]
+    assert "skip_unknown_warning" not in fake_subset.calls[0]
 
 
 def test_cmems_skip_unknown_warning_unset_is_false(fake_subset, cm_cache, credentials_in_env):
@@ -687,14 +686,6 @@ def test_cmems_forwards_the_option_to_the_files_it_reads(
     # and from_source() has already mutated the retriever into them.
     assert len(fake_subset.calls) == 2
     assert recorded_files == [expected, expected]
-
-
-def test_cmems_deprecated_option_not_accepted(cm_cache, credentials_in_env, no_subset):
-    # cmems never had the deprecated skip_warning option: it is not accepted here
-    with pytest.raises(TypeError):
-        from_source("cmems", DATASET, request=make_source(), skip_warning=True)
-    with pytest.raises(TypeError):
-        cm_source.CMEMSRetriever(DATASET, request=make_source(), skip_warning=True)
 
 
 def test_cmems_missing_request_rejected(cm_cache, credentials_in_env, no_subset):

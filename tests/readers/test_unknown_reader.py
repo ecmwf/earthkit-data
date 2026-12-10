@@ -9,10 +9,24 @@
 # nor does it submit to any jurisdiction.
 #
 
+import logging
 import os
 
 import earthkit.data
+from earthkit.data.readers.unknown import UnknownReader
 from earthkit.data.utils.testing import earthkit_remote_test_data_file, earthkit_test_data_file
+
+
+class FakeSource:
+    """A source with just the attributes the unknown reader looks at. Not a ``SimpleNamespace``:
+    the reader holds its source with a weak reference, which that type does not support.
+    """
+
+    source_filename = "unknown_file.unknown_ext"
+
+
+def n_unknown_logs(caplog):
+    return len([r for r in caplog.records if "Unknown file type" in r.getMessage()])
 
 
 def test_unknown_reader_from_file():
@@ -23,6 +37,21 @@ def test_unknown_reader_from_file():
 
     assert d._TYPE_NAME == "Unknown"
     assert isinstance(d._reader, earthkit.data.readers.unknown.UnknownReader)
+
+
+def test_unknown_reader_skip_unknown_warning(caplog):
+    # The reader takes the option itself. Default, off: it logs the "Unknown file type" warning.
+    # With skip_unknown_warning=True it builds the same reader and says nothing.
+    path = os.path.join(os.path.dirname(__file__), "unknown_file.unknown_ext")
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        UnknownReader(FakeSource(), path)
+    assert n_unknown_logs(caplog) == 1
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        UnknownReader(FakeSource(), path, skip_unknown_warning=True)
+    assert n_unknown_logs(caplog) == 0
 
 
 def test_unknown_reader_from_tar_1():
