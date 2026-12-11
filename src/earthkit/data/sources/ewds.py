@@ -79,7 +79,7 @@ class EWDSRetriever(CDSRetriever):
 
     Signature::
 
-        EWDSRetriever(dataset, *, request, prompt=True)
+        EWDSRetriever(dataset, *, request, prompt=True, skip_unknown_warning=None)
 
     Parameters
     ----------
@@ -93,6 +93,12 @@ class EWDSRetriever(CDSRetriever):
         for the credentials and they are saved to that file. When False no
         prompt is issued and a ``FileNotFoundError`` is raised if
         ``~/.ewdsapirc`` does not exist.
+    skip_unknown_warning : bool or None
+        When True, hide the "Unknown file type, no reader available" log
+        warning for files the download contains but no reader handles. When
+        None (default) the warning is hidden automatically if all the requests
+        name a format; True/False overrides that choice. The option is never
+        part of the server request.
     """
 
     sphinxdoc = """
@@ -100,11 +106,11 @@ class EWDSRetriever(CDSRetriever):
 
     Signature::
 
-        from_source("ewds", dataset, *, request, prompt=True)
+        from_source("ewds", dataset, *, request, prompt=True, skip_unknown_warning=None)
     """
 
-    def __init__(self, dataset, *, request, prompt=True):
-        super().__init__(dataset, request=request, prompt=prompt)
+    def __init__(self, dataset, *, request, prompt=True, skip_unknown_warning=None):
+        super().__init__(dataset, request=request, prompt=prompt, skip_unknown_warning=skip_unknown_warning)
 
     def client(self):
         return client(self.prompt)

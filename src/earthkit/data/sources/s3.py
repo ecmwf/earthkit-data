@@ -175,6 +175,7 @@ class S3Source(FileSource):
         aws_access_key=None,
         aws_secret_access_key=None,
         aws_token=None,
+        skip_unknown_warning=None,
         **kwargs,
     ) -> None:
         super().__init__()
@@ -183,6 +184,10 @@ class S3Source(FileSource):
 
         self.stream = stream
         self._stream_kwargs = dict()
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader available" log
+        # warning. This source never reads anything itself, it only forwards the option to
+        # the url sources it mutates into below.
+        self.skip_unknown_warning = skip_unknown_warning
 
         def _collect(r):
             if isinstance(r, dict):
@@ -222,10 +227,16 @@ class S3Source(FileSource):
                 url_spec,
                 fake_headers=fake_headers,
                 stream=True,
+                skip_unknown_warning=self.skip_unknown_warning,
                 **self._stream_kwargs,
             )
         else:
-            return MultiUrl(url_spec, sort_urls=False, fake_headers=fake_headers)
+            return MultiUrl(
+                url_spec,
+                sort_urls=False,
+                fake_headers=fake_headers,
+                skip_unknown_warning=self.skip_unknown_warning,
+            )
 
     def __repr__(self) -> str:
         return f"{self.__class__.__name__}()"

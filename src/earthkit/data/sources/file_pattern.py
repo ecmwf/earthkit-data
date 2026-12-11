@@ -21,7 +21,10 @@ from earthkit.data.utils.patterns import HivePattern, Pattern
 
 
 class HiveFilePattern(Source):
-    def __init__(self, pattern: str, params: Dict[str, TypingAny], **kwargs: TypingAny) -> None:
+    def __init__(self, pattern: str, params: Dict[str, TypingAny], skip_unknown_warning: TypingAny = None) -> None:
+        # Handed to every File created in to_fieldlist(). It hides the "Unknown file type,
+        # no reader available" log warning; it is never one of the pattern values.
+        self.skip_unknown_warning = skip_unknown_warning
         self.scanner = HivePattern(pattern, params)
 
     def to_fieldlist(
@@ -41,7 +44,7 @@ class HiveFilePattern(Source):
         if rest:
             out = EmptyFieldList()
             for f in self.scanner.scan(**kwargs):
-                ds = _mutate_source(File(f)).to_fieldlist()
+                ds = _mutate_source(File(f, skip_unknown_warning=self.skip_unknown_warning)).to_fieldlist()
                 out = concat(out, ds.sel(**rest))
                 if _hive_diag:
                     _hive_diag.file(1)
@@ -49,7 +52,7 @@ class HiveFilePattern(Source):
 
             return out
         else:
-            sources = [File(f) for f in self.scanner.scan(**kwargs)]
+            sources = [File(f, skip_unknown_warning=self.skip_unknown_warning) for f in self.scanner.scan(**kwargs)]
 
             if _hive_diag:
                 _hive_diag.file(len(sources))
@@ -77,16 +80,20 @@ class FilePattern(MultiSource):
         filter: Optional[TypingAny] = None,
         merger: Optional[TypingAny] = None,
         hive_partitioning: bool = False,
+        skip_unknown_warning: TypingAny = None,
         **kwargs: TypingAny,
     ) -> None:
         self.hive_partitioning = hive_partitioning
+        # Named parameter, so that it is never one of the pattern values. It hides the
+        # "Unknown file type, no reader available" log warning in the files scanned below.
+        self.skip_unknown_warning = skip_unknown_warning
 
         if not self.hive_partitioning:
             files = Pattern(pattern).substitute(*args, **kwargs)
             if not isinstance(files, list):
                 files = [files]
 
-            sources = [File(file) for file in sorted(files)]
+            sources = [File(file, skip_unknown_warning=skip_unknown_warning) for file in sorted(files)]
             super().__init__(sources, filter=filter, merger=merger)
 
         else:
@@ -99,6 +106,6 @@ class FilePattern(MultiSource):
 
     def mutate(self) -> Union["HiveFilePattern", "FilePattern"]:
         if self.hive_partitioning:
-            return HiveFilePattern(self.pattern, self.params)
+            return HiveFilePattern(self.pattern, self.params, skip_unknown_warning=self.skip_unknown_warning)
         else:
             return super().mutate()
