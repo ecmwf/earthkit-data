@@ -12,7 +12,7 @@ Syntax
 
    earthkit convert SOURCE TARGET [-p PROFILE ...]
 
-See :doc:`index` for the forms of ``SOURCE`` and ``TARGET``. The target suffix
+See :ref:`cli_sources_targets` for the forms of ``SOURCE`` and ``TARGET``. The target suffix
 determines the output format, e.g. ``.nc`` for NetCDF. With ``-`` as the
 target, the dataset is written to stdout as NetCDF, which needs
 `h5netcdf <https://h5netcdf.org>`_ or `SciPy <https://scipy.org>`_ to be

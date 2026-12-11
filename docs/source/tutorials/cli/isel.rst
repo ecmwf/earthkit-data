@@ -12,7 +12,7 @@ Syntax
 
    earthkit isel SOURCE TARGET --KEY INDEX [--KEY INDEX ...]
 
-See :doc:`index` for the forms of ``SOURCE`` and ``TARGET``. At least one
+See :ref:`cli_sources_targets` for the forms of ``SOURCE`` and ``TARGET``. At least one
 condition is required, and each key can be given once. ``--KEY=INDEX`` can be
 used instead of ``--KEY INDEX``. Negative indexes need no quoting, e.g.
 ``--vertical.level -1``.

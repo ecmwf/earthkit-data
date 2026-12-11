@@ -25,4 +25,5 @@ Tutorials
     field/index.rst
     xr_engine/index.rst
     target/index.rst
+    cli/index.rst
     misc/index.rst

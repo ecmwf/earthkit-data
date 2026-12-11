@@ -11,7 +11,7 @@ Syntax
 
    earthkit sel SOURCE TARGET --KEY VALUE [--KEY VALUE ...]
 
-See :doc:`index` for the forms of ``SOURCE`` and ``TARGET``. At least one
+See :ref:`cli_sources_targets` for the forms of ``SOURCE`` and ``TARGET``. At least one
 condition is required, given as ``--KEY VALUE`` or ``--KEY=VALUE``. Conditions on
 different keys are combined with logical AND. Each key may appear only once.
 Options can be given anywhere on the command line. Quote values containing

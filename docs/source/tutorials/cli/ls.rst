@@ -12,7 +12,7 @@ Syntax
 
    earthkit ls SOURCE [--num N] [--keys KEYS] [--extra-keys KEYS] [--cubes]
 
-See :doc:`index` for the forms of ``SOURCE``.
+See :ref:`cli_sources_targets` for the forms of ``SOURCE``.
 
 Options
 -------

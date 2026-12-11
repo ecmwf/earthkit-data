@@ -12,7 +12,7 @@ Syntax
 
    earthkit order_by SOURCE TARGET --key KEY[=ORDER] [--key KEY[=ORDER] ...]
 
-See :doc:`index` for the forms of ``SOURCE`` and ``TARGET``. At least one key is
+See :ref:`cli_sources_targets` for the forms of ``SOURCE`` and ``TARGET``. At least one key is
 required, given with ``--key``. Each key can be specified in one of
 these forms:
 
