@@ -48,12 +48,12 @@ import os
 import shutil
 import sys
 import types
-import warnings
 
 import pytest
 
 from earthkit.data import config, from_source
 from earthkit.data.core.temporary import temp_directory
+from earthkit.data.data.unknown import UnknownData
 from earthkit.data.sources.helpers import (
     _from_ads,
     _from_cds,
@@ -1022,8 +1022,8 @@ def unknown_bytes():
 @pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
 def test_memory_source(skip, caplog):
     # The unknown memory reader reads the flag off the source, like the unknown file reader does.
-    # from_source() cannot be used here: it ends in the abstract SourceData and raises a TypeError
-    # for data no reader can open, whether the option is given or not (see the test below).
+    # Only the source and its reader are touched here: the test below goes through from_source()
+    # and checks the data object it returns.
     src = MemorySource(unknown_bytes(), **option_kwargs(skip))
     with caplog.at_level(logging.WARNING, logger="earthkit.data"):
         reader = src._reader
@@ -1032,18 +1032,18 @@ def test_memory_source(skip, caplog):
     assert reader.ignore() is True
 
 
-def test_memory_option_is_not_left_over_for_the_readers():
-    # The pre-existing failure of the memory source with data no reader can open is a TypeError
-    # from to_data_object(), which builds the abstract SourceData. It must stay that way: the
-    # option is consumed by the source and never reaches a reader as an extra argument.
-    with warnings.catch_warnings(record=True) as recwarn:
-        warnings.simplefilter("always")
-        try:
-            from_source("memory", unknown_bytes(), skip_unknown_warning=True)
-        except TypeError as e:
-            assert OPTION not in str(e), str(e)
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_memory_option_is_not_left_over_for_the_readers(skip, caplog, recwarn):
+    # Data no reader can open are read by the unknown memory reader, which gives back an UnknownData
+    # object, exactly like an unknown file does. The option is consumed by the source and never
+    # reaches a reader as an extra argument, which would warn that it has no effect.
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        ds = from_source("memory", unknown_bytes(), **option_kwargs(skip))
 
-    assert [w for w in recwarn if issubclass(w.category, UserWarning)] == []
+    assert isinstance(ds, UnknownData)
+    assert ds.available_types == []
+    assert n_unknown_logs(caplog, UNKNOWN_MEMORY) == (0 if skip else 1)
+    assert user_warnings(recwarn) == []
 
 
 # ---------------------------------------------------------------------------------------------
