@@ -181,6 +181,18 @@ def from_source(
 ) -> Data: ...
 @overload
 def from_source(
+    name: Literal["dss"],
+    dataset: str,
+    *,
+    request: Request,
+    prompt: bool = True,
+    url: str | None = None,
+    key: str | None = None,
+    accept_licences: bool = False,
+    skip_unknown_warning: bool | None = None,
+) -> Data: ...
+@overload
+def from_source(
     name: Literal["cmems"],
     dataset: str,
     *,
