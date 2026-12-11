@@ -65,9 +65,18 @@ def handle_from_template(template, values_shape=None, field_metadata=None, clone
     metadata: dict, optional
         Metadata to encode
     template: GribCoder, optional
-        A template to use for encoding
+        A template to use for encoding. Can be a Field, a GribCodesHandle, a GRIB message
+        as bytes, an ecCodes GRIB sample name as string, a raw ecCodes handle as a positive
+        integer, or None. Any other value raises a :exc:`TypeError`.
     field_metadata: dict, optional
         Metadata to be set on the field before encoding.
+
+    Raises
+    ------
+    TypeError
+        If ``template`` is of an unsupported type. Checked before the value reaches
+        ecCodes, because cloning an invalid raw handle (e.g. a negative integer) can
+        crash the interpreter.
     """
     handle = None
     if template is not None:
@@ -108,14 +117,29 @@ def handle_from_template(template, values_shape=None, field_metadata=None, clone
                 handle = GribCodesHandle.from_sample(template)
                 if handle is not None:
                     return _result(handle)
-            # raw ecCodes handle
-            elif isinstance(template, int):
+            # raw ecCodes handle. The value must be checked before it reaches ecCodes:
+            # cloning an invalid raw handle id can crash the interpreter.
+            elif isinstance(template, int) and not isinstance(template, bool):
+                if template <= 0:
+                    raise TypeError(
+                        f"Invalid GRIB template: {template!r} is not a valid raw ecCodes handle. A raw"
+                        " ecCodes handle must be a positive integer. If a number such as a missing value"
+                        " was intended, note that the 'template' argument of GribEncoder.encode() expects"
+                        " a GRIB template."
+                    )
                 try:
                     handle = GribCodesHandle._from_raw_handle(template)
                     if handle is not None:
                         return _result(handle)
                 except Exception:
                     pass
+            else:
+                raise TypeError(
+                    f"Invalid GRIB template of type {type(template).__name__} ({template!r:.80}). The"
+                    " 'template' argument can be a Field, a GribCodesHandle, a GRIB message as bytes,"
+                    " an ecCodes GRIB sample name (str), a raw ecCodes handle as a positive integer"
+                    " (int), or None."
+                )
 
     return None
 

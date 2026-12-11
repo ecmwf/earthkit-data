@@ -71,3 +71,47 @@ def test_to_cartopy_crs_laea():
         false_northing=3210000.0,
         globe=ccrs.Globe(ellipse="GRS80"),
     )
+
+
+@pytest.mark.skipif(NO_CARTOPY, reason="cartopy is not installed")
+def test_to_cartopy_crs_mercator_from_proj_string():
+    proj_string = "+proj=merc +lat_ts=20 +R=6371200"
+    projection = projections.Projection.from_proj_string(proj_string)
+    assert isinstance(projection, projections.Mercator)
+    assert projection.parameters == {"true_scale_latitude": 20.0}
+    assert projection.to_cartopy_crs() == ccrs.Mercator(
+        latitude_true_scale=20.0,
+        globe=ccrs.Globe(),
+    )
+    assert projection.parameters == {"true_scale_latitude": 20.0}
+
+
+@pytest.mark.skipif(NO_CARTOPY, reason="cartopy is not installed")
+def test_to_cartopy_crs_mercator_from_cf_grid_mapping():
+    grid_mapping = {
+        "grid_mapping_name": "mercator",
+        "longitude_of_projection_origin": 10.0,
+        "standard_parallel": 20.0,
+    }
+    projection = projections.Projection.from_cf_grid_mapping(**grid_mapping)
+    assert isinstance(projection, projections.Mercator)
+    assert projection.to_cartopy_crs() == ccrs.Mercator(
+        central_longitude=10.0,
+        latitude_true_scale=20.0,
+        globe=ccrs.Globe(),
+    )
+    assert projection.parameters == {
+        "central_longitude": 10.0,
+        "standard_parallels": [20.0],
+    }
+
+
+@pytest.mark.skipif(NO_CARTOPY, reason="cartopy is not installed")
+def test_to_cartopy_crs_mercator_invalid_standard_parallels():
+    grid_mapping = {
+        "grid_mapping_name": "mercator",
+        "standard_parallel": [10.0, 20.0],
+    }
+    projection = projections.Projection.from_cf_grid_mapping(**grid_mapping)
+    with pytest.raises(ValueError, match="single standard parallel"):
+        projection.to_cartopy_crs()

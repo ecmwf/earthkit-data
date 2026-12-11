@@ -12,6 +12,7 @@ from typing import Any
 
 from earthkit.data.field.component.level_type import LevelTypes
 from earthkit.data.field.component.vertical import create_vertical
+from earthkit.data.field.handler.core import RestoresComponentState
 from earthkit.data.field.handler.vertical import VerticalFieldComponentHandler
 
 
@@ -68,7 +69,7 @@ def from_xarray(owner, selection):
     return dict(level=level, level_type=level_type)
 
 
-class XArrayVertical(VerticalFieldComponentHandler):
+class XArrayVertical(RestoresComponentState, VerticalFieldComponentHandler):
     def __init__(self, owner: Any, selection: Any) -> None:
         self.owner = owner
         self.selection = selection
