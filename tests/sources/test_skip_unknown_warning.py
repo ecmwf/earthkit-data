@@ -24,10 +24,10 @@ Since 1.4 the option is also taken by every other source that retrieves a file: 
 ``ewds``, ``wekeo``, ``wekeo-cds``, ``cmems``, ``ecmwf-open-data``, ``mars``, ``polytope``, ``s3``,
 ``zenodo``, ``file-pattern``, ``url-pattern``, ``memory`` and ``fdb``. For these the option is never
 part of a request sent to a server or of the keyword arguments given to a client library, and the
-sources that hand the data to another source pass the option on to it. For ``cds``, ``ads`` and
-``ewds`` the default ``None`` means "automatic": the warning is hidden when every request names a
-format, and ``True``/``False`` override that. For all the others ``None`` means "not set" and the
-warning is logged.
+sources that hand the data to another source pass the option on to it. For ``cds``, ``ads``,
+``ewds`` and ``dss`` (new in 1.5) the default ``None`` means "automatic": the warning is hidden when every
+request names a format, and ``True``/``False`` override that. For all the others ``None`` means "not set"
+and the warning is logged.
 
 All of this is offline: the ``url`` tests use ``file://`` urls, the ``sample`` tests point the
 sample data root at a temporary directory, the ``ecfs`` tests replace the "ecp" command and the
@@ -58,6 +58,7 @@ from earthkit.data.sources.helpers import (
     _from_ads,
     _from_cds,
     _from_cmems,
+    _from_dss,
     _from_ecfs,
     _from_ecmwf_open_data,
     _from_ewds,
@@ -450,6 +451,7 @@ NEW_HELPER_FOR_SOURCE = {
     "ads": _from_ads,
     "cds": _from_cds,
     "cmems": _from_cmems,
+    "dss": _from_dss,
     "ecmwf-open-data": _from_ecmwf_open_data,
     "ewds": _from_ewds,
     "fdb": _from_fdb,
@@ -496,6 +498,8 @@ class FakeService:
 
     # what the cds source reads off the result it gets back
     location = "https://example.invalid/api/v2/resources/abcdef01-0000-1111-2222-0123456789ab"
+    # what the dss source reads off the job it submits
+    request_id = "abcdef01-0000-1111-2222-0123456789ab"
 
     def __init__(self, archive):
         self.archive = archive
@@ -513,8 +517,17 @@ class FakeService:
         return self
 
     def download(self, target=None):
-        # the cdsapi result interface
+        # the cdsapi and ecmwf-datastores-client result interface
         self.write(target)
+
+    def submit(self, dataset, request):
+        # dss: submit(dataset, request) gives back a job whose results are downloaded
+        self.requests.append(request)
+        return self
+
+    def get_results(self):
+        # the ecmwf-datastores-client job interface
+        return self
 
     def execute(self, request, target, log=None):
         # the mars service interface
@@ -529,6 +542,7 @@ REMOTE = {
     "cds": ("earthkit.data.sources.cds", "CDSRetriever", "client", "cdsapi", "reanalysis-era5-single-levels"),
     "ads": ("earthkit.data.sources.ads", "ADSRetriever", "client", "cdsapi", "cams-global-reanalysis-eac4"),
     "ewds": ("earthkit.data.sources.ewds", "EWDSRetriever", "client", "cdsapi", "cems-fire-seasonal"),
+    "dss": ("earthkit.data.sources.dss", "DSSRetriever", "client", "ecmwf.datastores", "reanalysis-era5-single-levels"),
     "wekeo": ("earthkit.data.sources.wekeo", "WekeoRetriever", "client", "hda", "EO:EEA:DAT:CLMS_HRVPP_VPP"),
     "wekeo-cds": (
         "earthkit.data.sources.wekeo_cds",
@@ -545,12 +559,13 @@ REQUEST = {
     "cds": dict(variable="2t", product_type="reanalysis", date="2012-12-12"),
     "ads": dict(variable="2t", area=[50, -50, 20, 50], date="2012-12-12"),
     "ewds": dict(variable="fire_weather_index", year="1991"),
+    "dss": dict(variable="2t", product_type="reanalysis", date="2012-12-12"),
     "wekeo": dict(productType="TPROD", tileId="32TQR"),
     "wekeo-cds": dict(variable="2t", date="2012-12-12"),
     "mars": dict(param="2t", levtype="sfc", grid=[10, 10], date="2023-05-10"),
 }
 
-CDS_FAMILY = ["cds", "ads", "ewds"]
+CDS_FAMILY = ["cds", "ads", "ewds", "dss"]
 
 # The archive the fake clients answer with: a GRIB file and a file no reader can open, like the
 # CMIP6 zips that made the automatic rule of the cds sources necessary.
@@ -572,7 +587,7 @@ def fake_remote(monkeypatch, data_dir):
         cls = getattr(importlib.import_module(module), name)
         client = FakeService(os.path.join(data_dir, MIXED_ZIP))
         if attribute == "client":
-            # self.client() for the cdsapi sources, self.client(self.prompt) for wekeo
+            # self.client() for the cds family, self.client(self.prompt) for wekeo
             monkeypatch.setattr(cls, attribute, lambda self, *args: client)
         else:
             monkeypatch.setattr(cls, attribute, lambda self: client)

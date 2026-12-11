@@ -394,6 +394,28 @@ def _from_cds(
     return _to_data(src, "cds")
 
 
+def _from_dss(
+    dataset: str,
+    *,
+    request: Request,
+    prompt: bool = True,
+    url: str | None = None,
+    key: str | None = None,
+    skip_unknown_warning: bool | None = None,
+) -> Data:
+    from earthkit.data.sources.dss import DSSRetriever
+
+    src = DSSRetriever(
+        dataset,
+        request=request,
+        prompt=prompt,
+        url=url,
+        key=key,
+        **_given(skip_unknown_warning=skip_unknown_warning),
+    )
+    return _to_data(src, "dss")
+
+
 def _from_cmems(
     dataset: str,
     *,

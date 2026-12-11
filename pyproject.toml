@@ -50,7 +50,7 @@ license = "Apache-2.0"
 license-files = ["LICENCE"]
 name = "earthkit-data"
 optional-dependencies.all = [
-  "earthkit-data[cds,cmems,covjsonkit,ecmwf-opendata,fdb,geopandas,gribjump,iris,mars,odb,polytope,projection,s3,sql,wekeo]"
+  "earthkit-data[cds,cmems,covjsonkit,dss,ecmwf-opendata,fdb,geopandas,gribjump,iris,mars,odb,polytope,projection,s3,sql,wekeo]"
 ]
 optional-dependencies.cds = ["cdsapi>=0.7.7"]
 optional-dependencies.ci = ["numpy"]
@@ -79,6 +79,7 @@ optional-dependencies.docs = [
   "tqdm",
   "xarray"
 ]
+optional-dependencies.dss = ["ecmwf-datastores-client>=0.4"]
 optional-dependencies.ecmwf-opendata = ["ecmwf-opendata>=0.3.34"]
 optional-dependencies.fdb = ["pyfdb>=5.21,<6.0"]
 optional-dependencies.geopandas = ["geopandas"]

@@ -55,6 +55,8 @@ from_source
       - retrieve data from the `Copernicus Climate Data Store <https://cds.climate.copernicus.eu/>`_ (CDS)
     * - :ref:`data-sources-cmems`
       - retrieve data from the `Copernicus Marine Service <https://marine.copernicus.eu/>`_ (CMEMS)
+    * - :ref:`data-sources-dss`
+      - retrieve data from the ECMWF Data Stores Service (DSS), e.g. the CDS, ADS or EWDS, with ecmwf-datastores-client_
     * - :ref:`data-sources-ecfs`
       - retrieve data from the ECMWF `ECFS File Storage system <https://confluence.ecmwf.int/display/UDOC/ECFS+user+documentation>`_
     * - :ref:`data-sources-eod`
@@ -819,6 +821,66 @@ cmems
   Further examples:
 
       - :ref:`/tutorials/source/cmems.ipynb`
+
+
+.. _data-sources-dss:
+
+dss
+---
+
+.. py:function:: from_source("dss", dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None)
+  :noindex:
+
+  *New in version 1.5.0*
+
+  Retrieve data from the ECMWF Data Stores Service (DSS), which serves the Copernicus data stores such as the `Copernicus Climate Data Store`_ (CDS), the `Copernicus Atmosphere Data Store`_ (ADS) and the `CEMS Early Warning Data Store`_ (EWDS).
+
+  The retrieval is performed using the ecmwf-datastores-client_ package. Unlike the :ref:`data-sources-cds`, :ref:`data-sources-ads` and :ref:`data-sources-ewds` sources, the data store accessed is not determined by the source but by the API ``url`` configured, so the same source can be used for all of them.
+
+  :param str dataset: The name of the dataset
+  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. It may contain the :ref:`split_on <split_on>` key. This argument is required and can only be specified by keyword, i.e. the request cannot be given as positional arguments or as separate keyword arguments.
+  :type request: dict, list/tuple of dicts
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials when none are configured (see below) and the answers are written into the RC file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when no credentials are configured.
+  :param url: The API url. When ``None`` (default), it is taken from the configuration (see below). When specified, it is also part of the :ref:`cache <caching>` key, since different data stores can serve datasets with the same name.
+  :type url: str or None
+  :param key: The API key. When ``None`` (default), it is taken from the configuration (see below).
+  :type key: str or None
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``.
+  :type skip_unknown_warning: bool or None
+
+  The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
+  also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Note that the output format is
+  specified with the ``data_format`` request key instead of ``format``.
+
+  .. note::
+
+    The credentials are read in the same way as ecmwf-datastores-client_ does: the ``url`` and ``key`` not given as arguments are taken from the ``ECMWF_DATASTORES_URL`` and ``ECMWF_DATASTORES_KEY`` environment variables, or from the RC file ``~/.ecmwfdatastoresrc``. The location of the RC file can be changed with the ``ECMWF_DATASTORES_RC_FILE`` environment variable. The RC file contains one ``url: ...`` and one ``key: ...`` line, the same format as ``~/.cdsapirc``.
+
+  .. note::
+
+    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's web page.
+    Retrievals for datasets with an unaccepted licence are rejected.
+
+  The following example retrieves 2m temperature and mean sea level pressure data from the ``reanalysis-era5-single-levels`` dataset in GRIB format:
+
+  .. code-block:: python
+
+      import earthkit.data as ekd
+
+      d = ekd.from_source(
+          "dss",
+          "reanalysis-era5-single-levels",
+          request=dict(
+              variable=["2m_temperature", "mean_sea_level_pressure"],
+              product_type="reanalysis",
+              area=[50, -50, 20, 50],
+              date="2012-12-12",
+              time="12:00",
+              data_format="grib",
+          ),
+      )
+
+  Data downloaded from the DSS is stored in the :ref:`cache <caching>`.
 
 
 .. _data-sources-ecfs:
@@ -1630,6 +1692,7 @@ zenodo
 .. _Copernicus Atmosphere Data Store: https://ads.atmosphere.copernicus.eu/
 .. _CEMS Early Warning Data Store: https://ewds.climate.copernicus.eu/
 .. _cdsapi: https://pypi.org/project/cdsapi/
+.. _ecmwf-datastores-client: https://pypi.org/project/ecmwf-datastores-client/
 .. _Copernicus Marine Service: https://marine.copernicus.eu/
 .. _copernicusmarine: https://pypi.org/project/copernicusmarine/
 .. _Copernicus Marine Toolbox documentation: https://copernicusmarine.readthedocs.io/

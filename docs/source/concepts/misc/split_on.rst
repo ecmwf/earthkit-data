@@ -7,6 +7,7 @@ The majority of the request-based retrieval **sources**  supports the ``split_on
 
 - :ref:`data-sources-ads`
 - :ref:`data-sources-cds`
+- :ref:`data-sources-dss`
 - :ref:`data-sources-eod`
 - :ref:`data-sources-ewds`
 - :ref:`data-sources-mars`
