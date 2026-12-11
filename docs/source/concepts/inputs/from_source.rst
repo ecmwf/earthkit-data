@@ -86,16 +86,6 @@ from_source
     * - :ref:`data-sources-zenodo`
       - retrieve data from a `Zenodo <https://zenodo.org/>`_ record
 
-  .. note::
-
-    All the sources above which retrieve files take the ``skip_unknown_warning`` option, described
-    in detail at the :ref:`file <data-sources-file>` source. The ``fdb`` source takes it as well:
-    its data is GRIB, so the warning is rarely seen, but the option hides it when it appears. The
-    option is not taken by the ``gribjump``, ``opendap``, ``sql`` and ``zarr`` sources, which always
-    read data of a known file type, and not by the ``multi``, ``forcings`` and ``list-of-dicts``
-    sources either, since their inputs are already read data objects. None of these sources can
-    generate the warning the option hides.
-
 ----------------------------------
 
 .. _data-sources-file:
@@ -103,7 +93,7 @@ from_source
 file
 ----
 
-.. py:function:: from_source("file", path, expand_user=True, expand_vars=False, unix_glob=True, recursive_glob=True, filter=None, parts=None,  merger=None)
+.. py:function:: from_source("file", path, expand_user=True, expand_vars=False, unix_glob=True, recursive_glob=True, filter=None, parts=None,  merger=None, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a local file/list of files.
@@ -183,7 +173,7 @@ file
 file-pattern
 --------------
 
-.. py:function:: from_source("file-pattern", pattern, *args, hive_partitioning=False, **kwargs)
+.. py:function:: from_source("file-pattern", pattern, *args, hive_partitioning=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Read data from paths specified by a :ref:`pattern <patterns>`.
@@ -292,7 +282,7 @@ hive_partitioning=True
 url
 -----
 
-.. py:function:: from_source("url", url, *  parts=None, chunk_size=1024 * 1024, verify=True, range_method="auto", http_headers=None, fake_headers=None, auth=None, session=None, update_if_out_of_date=False, force=None, stream=False, filter=None, merger=None, split=False, **kwargs)
+.. py:function:: from_source("url", url, *  parts=None, chunk_size=1024 * 1024, verify=True, range_method="auto", http_headers=None, fake_headers=None, auth=None, session=None, update_if_out_of_date=False, force=None, stream=False, filter=None, merger=None, split=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Download data from the URL(s) specified.
@@ -363,7 +353,7 @@ url
 url-pattern
 -----------
 
-.. py:function:: from_source("url-pattern", url, sort_urls=False, **kwargs)
+.. py:function:: from_source("url-pattern", url, sort_urls=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Download data from the URL(s) specified by a :ref:`pattern <patterns>`.
@@ -412,7 +402,7 @@ url-pattern
 sample
 ------
 
-.. py:function:: from_source("sample", name_or_path)
+.. py:function:: from_source("sample", name_or_path, *, skip_unknown_warning=None)
   :noindex:
 
   Download example data prepared for earthkit.
@@ -440,7 +430,7 @@ sample
 stream
 --------------
 
-.. py:function:: from_source("stream", stream)
+.. py:function:: from_source("stream", stream, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a stream (or streams).
@@ -514,7 +504,7 @@ stream
 memory
 --------------
 
-.. py:function:: from_source("memory", buffer)
+.. py:function:: from_source("memory", buffer, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a memory buffer.
@@ -623,7 +613,7 @@ multi
 ads
 ---
 
-.. py:function:: from_source("ads", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("ads", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Atmosphere Data Store`_ (ADS).
@@ -689,7 +679,7 @@ ads
 cds
 ---
 
-.. py:function:: from_source("cds", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("cds", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Climate Data Store`_ (CDS).
@@ -748,7 +738,7 @@ cds
 cmems
 -----
 
-.. py:function:: from_source("cmems", dataset, *, request, prompt=True)
+.. py:function:: from_source("cmems", dataset, *, request, prompt=True, skip_unknown_warning=None)
   :noindex:
 
   Retrieve data from the `Copernicus Marine Service`_ (CMEMS).
@@ -826,7 +816,7 @@ cmems
 ecfs
 -------------------
 
-.. py:function:: from_source("ecfs", path, **kwargs)
+.. py:function:: from_source("ecfs", path, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `ECMWF's File Storage system <https://confluence.ecmwf.int/display/UDOC/ECFS+user+documentation>`_.
@@ -845,7 +835,7 @@ ecfs
 ecmwf-open-data
 -------------------
 
-.. py:function:: from_source("ecmwf-open-data", *args, source="ecmwf", model="ifs", resol="0p25", request=None, **kwargs)
+.. py:function:: from_source("ecmwf-open-data", *args, source="ecmwf", model="ifs", resol="0p25", request=None, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `ECMWF open data`_ service.
@@ -908,7 +898,7 @@ ecmwf-open-data
 ewds
 ----
 
-.. py:function:: from_source("ewds", dataset, *, request, prompt=True)
+.. py:function:: from_source("ewds", dataset, *, request, prompt=True, skip_unknown_warning=None)
   :noindex:
 
   *New in version 1.4.0*
@@ -1154,7 +1144,7 @@ gribjump
 mars
 --------------
 
-.. py:function:: from_source("mars", *args, request=None, prompt=True, log="default", **kwargs)
+.. py:function:: from_source("mars", *args, request=None, prompt=True, log="default", skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the ECMWF `MARS <https://confluence.ecmwf.int/display/UDOC/MARS+user+documentation>`_ (Meteorological Archival and Retrieval System)  archive.
@@ -1258,7 +1248,7 @@ opendap
 polytope
 --------
 
-.. py:function:: from_source("polytope", collection, *args, address=None, user_email=None, user_key=None, request=None, stream=True,  **kwargs)
+.. py:function:: from_source("polytope", collection, *args, address=None, user_email=None, user_key=None, request=None, stream=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the the `Polytope web services <https://polytope.readthedocs.io/en/latest/>`_.
@@ -1323,7 +1313,7 @@ polytope
 s3
 ---
 
-.. py:function:: from_source("s3", *args, anon=True, aws_access_key=None, aws_secret_access_key=None, aws_token=None, stream=False)
+.. py:function:: from_source("s3", *args, anon=True, aws_access_key=None, aws_secret_access_key=None, aws_token=None, stream=False, skip_unknown_warning=None)
   :noindex:
 
   *New in version 0.11.0*
@@ -1468,7 +1458,7 @@ sql
 wekeo
 -----
 
-.. py:function:: from_source("wekeo", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("wekeo", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `WEkEO`_ service.
@@ -1524,7 +1514,7 @@ wekeo-cds
 
 *Added in version 1.2.0 replacing the deprecated* ``wekeocds`` *source.*
 
-.. py:function:: from_source("wekeo-cds", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("wekeo-cds", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Climate Data Store`_ (CDS) datasets via the `WEkEO`_ service.
@@ -1605,7 +1595,7 @@ zarr
 zenodo
 --------
 
-.. py:function:: from_source("zenodo", identifier, filter=None, **kwargs)
+.. py:function:: from_source("zenodo", identifier, filter=None, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   *New in version 1.4.0*
