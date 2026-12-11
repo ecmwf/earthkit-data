@@ -17,9 +17,10 @@ except ImportError:
 
 import yaml
 
-from .cds_base import EXTENSIONS as EXTENSIONS
-from .cds_base import CDSBaseRetriever
-from .cds_base import _request_format as _request_format
+from earthkit.data.decorators import normalise
+from earthkit.data.utils.request import FileRequestRetriever, RequestBuilder
+
+from .file import FileSource
 from .prompt import APIKeyPrompt
 
 LOG = logging.getLogger(__name__)
@@ -75,10 +76,75 @@ def client(use_prompt):
         return cdsapi.Client()
 
 
-class CDSRetriever(CDSBaseRetriever):
+EXTENSIONS = {
+    "grib": ".grib",
+    "netcdf": ".nc",
+}
+
+
+def _request_format(request):
+    # New style CDS/ADS/EWDS requests use "data_format" instead of "format".
+    # When both are present "format" takes precedence.
+    return request.get("format") or request.get("data_format")
+
+
+class CDSRetriever(FileSource):
     sphinxdoc = """
     CDSRetriever
     """
+
+    def __init__(self, dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs):
+        super().__init__()
+
+        self.prompt = prompt
+        assert isinstance(dataset, str)
+
+        self.dataset = dataset
+
+        request_builder = RequestBuilder(self, *args, request=request, normaliser=self._normalise_request, **kwargs)
+        self.request = request_builder.requests
+
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader available"
+        # log warning. It is a named option so it never ends up in the server request.
+        # When the user left it out (None) it is set automatically: a request that
+        # names its format can come back as a zip that also holds files no reader
+        # handles, e.g. provenance.png next to the NetCDF data. They are skipped
+        # either way, so don't warn about them. Only the unknown readers look at
+        # this flag, the other readers get no extra arguments. An explicit True or
+        # False from the user overrides the automatic choice.
+        if skip_unknown_warning is None:
+            self.skip_unknown_warning = all(_request_format(r) for r in self.request)
+        else:
+            self.skip_unknown_warning = bool(skip_unknown_warning)
+
+        # Download each request in parallel when the config allows it
+        retriever = FileRequestRetriever(self, retriever=self._retrieve_one)
+        self.path = retriever.retrieve(self.request, self.dataset)
+
+    def _retrieve_one(self, request, dataset):
+        def retrieve(target, args):
+            cds_result = self.client().retrieve(args[0], args[1])
+            self.source_filename = cds_result.location.split("/")[-1]
+            cds_result.download(target=target)
+
+        request_format = _request_format(request)
+
+        return_object = self._cache_file(
+            retrieve,
+            (dataset, request),
+            extension=EXTENSIONS.get(request_format, ".cache"),
+        )
+        return return_object
+
+    @staticmethod
+    @normalise("area", "bounding-box(list)")
+    def _normalise_request(**kwargs):
+        return kwargs
+
+    # TODO: review if we need this property
+    @property
+    def requests(self):
+        return self.request
 
     def client(self):
         return client(self.prompt)

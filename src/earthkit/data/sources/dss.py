@@ -15,7 +15,9 @@ try:
 except ImportError:
     raise ImportError("DSS access requires 'ecmwf-datastores-client' to be installed")
 
-from .cds_base import CDSBaseRetriever
+from earthkit.data.utils.request import FileRequestRetriever, RequestBuilder
+
+from .file import FileSource
 from .prompt import APIKeyPrompt
 
 LOG = logging.getLogger(__name__)
@@ -24,6 +26,12 @@ LOG = logging.getLogger(__name__)
 # the credentials prompt.
 # TODO: confirm the URL once the common data stores portal is live
 DSS_PORTAL_URL = "https://datastores.ecmwf.int/"
+
+# The file extensions of the cached downloads, by output format
+EXTENSIONS = {
+    "grib": ".grib",
+    "netcdf": ".nc",
+}
 
 # The environment variables and RC file read by ecmwf-datastores-client
 RC_FILE_ENV = "ECMWF_DATASTORES_RC_FILE"
@@ -87,6 +95,12 @@ class DSSAPIKeyPrompt(APIKeyPrompt):
         return config
 
 
+def _request_format(request):
+    # The output format is named by "data_format"; "format" is also accepted
+    # and takes precedence when both are present.
+    return request.get("format") or request.get("data_format")
+
+
 def client(use_prompt, url=None, key=None):
     """Create the ecmwf-datastores-client ``Client``.
 
@@ -113,7 +127,7 @@ def client(use_prompt, url=None, key=None):
     return Client(url=url, key=key)
 
 
-class DSSRetriever(CDSBaseRetriever):
+class DSSRetriever(FileSource):
     """Retrieve data from the ECMWF Data Stores Service (DSS).
 
     The retrieval uses ecmwf-datastores-client, so the same source can access
@@ -129,7 +143,8 @@ class DSSRetriever(CDSBaseRetriever):
         The dataset (collection) name.
     request : dict or list/tuple of dict
         A single request dictionary or a list/tuple of request dictionaries.
-        Required, keyword-only. May contain the ``split_on`` key.
+        Required, keyword-only. May contain the ``split_on`` key. The request
+        is sent to the server as given, apart from ``split_on``.
     prompt : bool
         When True (default) and no credentials are configured, the user is asked
         for them and they are saved to ``~/.ecmwfdatastoresrc`` (or to the file
@@ -158,16 +173,51 @@ class DSSRetriever(CDSBaseRetriever):
     """
 
     def __init__(self, dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None):
-        # set before the base class starts the retrieval
+        super().__init__()
+
+        if not isinstance(dataset, str):
+            raise TypeError(f"dataset must be a str, got {type(dataset).__name__}")
+
+        self.dataset = dataset
+        self.prompt = prompt
         self._url = url
         self._key = key
-        super().__init__(dataset, request=request, prompt=prompt, skip_unknown_warning=skip_unknown_warning)
 
-    def _cache_args(self, dataset, request):
-        # An explicit url can point to another data store serving the same dataset name
-        if self._url is not None:
-            return (dataset, request, self._url)
-        return (dataset, request)
+        # Expands split_on and turns the request into a list of requests. No
+        # normaliser: the requests reach the server as the user wrote them.
+        self.request = RequestBuilder(self, request=request).requests
+
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader available"
+        # log warning. When left out (None) it is set automatically: a request that
+        # names its format can come back as a zip that also holds files no reader
+        # handles, e.g. provenance.json next to the data. They are skipped either
+        # way, so don't warn about them. True or False overrides that choice.
+        if skip_unknown_warning is None:
+            self.skip_unknown_warning = all(_request_format(r) for r in self.request)
+        else:
+            self.skip_unknown_warning = bool(skip_unknown_warning)
+
+        # Download each request in parallel when the config allows it
+        retriever = FileRequestRetriever(self, retriever=self._retrieve_one)
+        self.path = retriever.retrieve(self.request, self.dataset)
+
+    @property
+    def requests(self):
+        return self.request
+
+    def _retrieve_one(self, request, dataset):
+        def retrieve(target, args):
+            self._download(args[0], args[1], target)
+
+        # An explicit url can point to another data store serving the same
+        # dataset name, so it is part of the cache key
+        cache_args = (dataset, request) if self._url is None else (dataset, request, self._url)
+
+        return self._cache_file(
+            retrieve,
+            cache_args,
+            extension=EXTENSIONS.get(_request_format(request), ".cache"),
+        )
 
     def _download(self, dataset, request, target):
         remote = self.client().submit(dataset, request)

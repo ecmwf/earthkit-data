@@ -849,7 +849,7 @@ dss
   :type skip_unknown_warning: bool or None
 
   The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
-  also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Note that the output format is
+  also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Apart from ``split_on``, the requests are passed to the server as given: unlike in the :ref:`data-sources-cds` source, ``area`` is not normalised, so it has to be specified in the format the dataset expects. Note that the output format is
   specified with the ``data_format`` request key instead of ``format``.
 
   .. note::

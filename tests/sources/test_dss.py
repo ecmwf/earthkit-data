@@ -252,6 +252,27 @@ def test_dss_request_shapes(tmp_rcfile, monkeypatch, tmp_path, request_arg, expe
             assert f.read() == b"fake dss payload"
 
 
+@pytest.mark.parametrize(
+    "area",
+    ["50/-50/20/50", (50, -50, 20, 50), [50.0, -50.0, 20.0, 50.0], {"north": 50, "west": -50}],
+    ids=["str", "tuple", "list", "dict"],
+)
+def test_dss_area_is_not_normalised(tmp_rcfile, monkeypatch, tmp_path, area):
+    # The request reaches the server as the user wrote it: no bounding box normalisation
+    fake_client = FakeDSSClient()
+    monkeypatch.setattr(DSSRetriever, "client", lambda self: fake_client)
+
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        DSSRetriever("reanalysis-era5-single-levels", request=dict(variable="2t", area=area))
+
+    assert fake_client.submitted == [("reanalysis-era5-single-levels", dict(variable="2t", area=area))]
+
+
+def test_dss_dataset_must_be_str(tmp_rcfile):
+    with pytest.raises(TypeError):
+        DSSRetriever(["reanalysis-era5-single-levels"], request=dict(variable="2t"))
+
+
 def test_dss_cache(tmp_rcfile, monkeypatch, tmp_path):
     fake_client = FakeDSSClient()
     monkeypatch.setattr(DSSRetriever, "client", lambda self: fake_client)
