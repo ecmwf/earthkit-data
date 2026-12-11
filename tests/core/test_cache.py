@@ -333,6 +333,125 @@ def test_cache_management(policy):
             assert len(cache.entries()) == 0
 
 
+def test_cache_housekeeping_ignores_vanished_files(monkeypatch):
+    # Regression test: a file which disappears between os.listdir() and os.stat()
+    # during cache housekeeping (e.g. the ".tmp"/".lock" files of a concurrent
+    # cache operation) must not be registered as an orphan. Such an entry would
+    # keep an unknown size (NULL) forever, since neither the size update nor
+    # _decache can pick it up, and it corrupts cache.summary_dump_database().
+    import earthkit.data.core.caching as caching
+
+    def touch(target, args):
+        with open(target, "w"):
+            pass
+
+    ghost = "vanished-ghost-file"
+    real_listdir = os.listdir
+    real_stat = os.stat
+
+    def listdir_with_ghost(top):
+        return list(real_listdir(top)) + [ghost]
+
+    def stat_fail_on_ghost(path, *args, **kwargs):
+        if str(path).endswith(ghost):
+            raise FileNotFoundError(path)
+        return real_stat(path, *args, **kwargs)
+
+    with temp_directory() as tmp_dir_path:
+        with config.temporary():
+            config.set({"cache-policy": "user", "user-cache-directory": tmp_dir_path})
+
+            path = cache_file("test_cache", touch, {"foo": 1}, extension=".test")
+            assert os.path.exists(path)
+
+            monkeypatch.setattr(caching.os, "listdir", listdir_with_ghost)
+            monkeypatch.setattr(caching.os, "stat", stat_fail_on_ghost)
+
+            # both calls are executed on the cache manager thread, in queue order
+            cache._housekeeping()
+            num, size = cache.summary_dump_database()
+
+            assert num == 1
+            assert size == 0
+
+
+def test_cache_disk_usage_eviction_only_when_reachable(monkeypatch):
+    # Regression test for the 'maximum-cache-disk-usage' guard: when the disk
+    # usage cannot be brought below the limit by the cache alone (the shortfall
+    # is bigger than the entire cache, e.g. because the excess usage is caused
+    # by data outside the cache) nothing may be evicted, otherwise every new
+    # cache file would delete older cache files the current process may still
+    # be using. When the limit is reachable, eviction must still be triggered.
+    # The filesystem usage is faked so the test does not depend on the real
+    # disk state.
+    import earthkit.data.core.caching as caching
+
+    class FakeDiskUsage:
+        def __init__(self, percent, total):
+            self.percent = percent
+            self.total = total
+
+    def create_file(target, args):
+        with open(target, "wb") as f:
+            f.write(b"0" * args["nbytes"])
+
+    def check_size_and_wait():
+        # the cache manager thread runs a single FIFO queue, so the synchronous
+        # cache.size() call below returns only after the enqueued check has run
+        cache.check_size()
+        cache.size()
+
+    monkeypatch.setattr(caching, "disk_usage", lambda path: FakeDiskUsage(percent=95, total=100))
+
+    with temp_directory() as tmp_dir_path:
+        with config.temporary():
+            config.set({
+                "cache-policy": "user",
+                "user-cache-directory": tmp_dir_path,
+                "maximum-cache-disk-usage": "90%",
+                "maximum-cache-size": None,
+            })
+
+            # disk usage 95%, limit 90%, fake disk of 100 bytes -> the cache
+            # must free 5 bytes to make the disk usage reach the limit
+            delta = 5
+
+            manager = cache._manager
+            decache_calls = []
+            real_decache = manager._decache
+
+            def spy_decache(bytes, purge=False):
+                decache_calls.append(bytes)
+                return real_decache(bytes, purge=purge)
+
+            monkeypatch.setattr(manager, "_decache", spy_decache)
+
+            # --- cache smaller than the shortfall: no eviction, the file
+            # returned to the caller must survive any number of checks
+            decache_calls.clear()
+            p4 = cache_file("test_cache", create_file, {"nbytes": 4}, extension=".test")
+            check_size_and_wait()
+            assert decache_calls == []
+            assert os.path.exists(p4)
+            assert len(cache.entries()) == 1
+
+            # --- cache equal to the shortfall: reachable, eviction runs
+            decache_calls.clear()
+            p1 = cache_file("test_cache", create_file, {"nbytes": 1}, extension=".test")
+            check_size_and_wait()
+            assert os.path.exists(p1)
+            assert any(b == delta for b in decache_calls)
+            assert all(b == delta for b in decache_calls)
+
+            # --- cache larger than the shortfall: reachable, eviction runs
+            decache_calls.clear()
+            p6 = cache_file("test_cache", create_file, {"nbytes": 6}, extension=".test")
+            check_size_and_wait()
+            assert os.path.exists(p6)
+            assert any(b == delta for b in decache_calls)
+            assert all(b == delta for b in decache_calls)
+
+
 @pytest.mark.cache
 def test_cache_force():
     import time
