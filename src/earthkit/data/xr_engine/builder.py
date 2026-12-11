@@ -18,10 +18,15 @@ import xarray.core.indexing as indexing
 
 from earthkit.data.utils import ensure_dict, ensure_iterable
 
-from .dim import LevelPerTypeDim
+from .dim import LevelAndTypeDim, LevelDim, LevelPerTypeDim, LevelTypeDim
+from .level import is_lnsp
+from .parametric import add_hybrid_coordinates, collect_level_dims
 from .profile import Profile
 
 LOG = logging.getLogger(__name__)
+
+# the dimension classes describing the vertical coordinate
+VERTICAL_DIMS = (LevelDim, LevelTypeDim, LevelPerTypeDim, LevelAndTypeDim)
 
 # These backend_kwargs are also direct xarray.open_dataset kwargs
 BACKEND_AND_XR_OPEN_DS_KWARGS = ["decode_times", "decode_timedelta", "drop_variables"]
@@ -372,8 +377,11 @@ class BackendDataBuilder(metaclass=ABCMeta):
 
     def build(self):
         if self.profile.allow_holes:
+            # lnsp is a surface variable: its fields cannot define the vertical dimensions
+            vertical_ds = self.fields_for_vertical_dims(self.ds)
+
             global_tensor_dims, self.raw_global_tensor_coords, _ = self.prepare_tensor(
-                self.ds, self.dims, "<ALL VARIABLES>"
+                self.ds, self.dims, "<ALL VARIABLES>", vertical_ds=vertical_ds
             )
 
             for d in global_tensor_dims:
@@ -384,7 +392,7 @@ class BackendDataBuilder(metaclass=ABCMeta):
                 #  added as multiple concrete dimensions to the dataset
                 k, c = d.as_coord(
                     self.raw_global_tensor_coords[d.key],
-                    self.ds,
+                    vertical_ds if isinstance(d, VERTICAL_DIMS) else self.ds,
                 )
                 self.tensor_coords[k] = c
 
@@ -411,6 +419,12 @@ class BackendDataBuilder(metaclass=ABCMeta):
 
         xr_coords = self.coords()
 
+        # read the hybrid level coefficients and the metadata used to find the surface pressure now, building
+        # the variables may release the source fields
+        hybrid_level_dims = collect_level_dims(
+            var_builders, self.tensor_coords, self.profile.variable.rename, self.profile.surface_pressure
+        )
+
         # build variables
         xr_vars = {
             self.profile.variable.rename(k): v.build(add_earthkit_attrs=self.profile.add_earthkit_attrs)
@@ -421,6 +435,9 @@ class BackendDataBuilder(metaclass=ABCMeta):
         dataset = xarray.Dataset(xr_vars, coords=xr_coords, attrs=xr_attrs)
 
         dataset = self.profile.rename_dataset_dims(dataset)
+
+        # CF hybrid sigma-pressure coordinate, added with the final names
+        dataset = add_hybrid_coordinates(dataset, hybrid_level_dims, self.profile)
 
         if "source" not in dataset.encoding:
             dataset.encoding["source"] = None
@@ -499,14 +516,47 @@ class BackendDataBuilder(metaclass=ABCMeta):
 
         return var_builder
 
-    def prepare_tensor(self, ds, dims, name):
+    @staticmethod
+    def fields_for_vertical_dims(ds):
+        """Return the fields of ``ds`` that can define the values of the vertical dimensions.
+
+        lnsp is a surface variable, so its fields are left out. When there are no lnsp fields
+        ``ds`` itself is returned.
+        """
+        idx = [i for i, f in enumerate(ds) if not is_lnsp(f.get)]
+        if len(idx) == len(ds):
+            return ds
+
+        from .fieldlist import XArrayInputFieldList
+
+        return XArrayInputFieldList(ds[idx], remapping=ds.remapping)
+
+    def prepare_tensor(self, ds, dims, name, vertical_ds=None):
+        """Select the dimensions and the coordinates of the tensor of a variable.
+
+        When ``name`` is "<ALL VARIABLES>", ``ds`` contains the fields of all the variables, and
+        the fields in ``vertical_ds`` (default: ``ds``) are used for the values of the vertical
+        dimensions. Otherwise, a variable only made of lnsp fields does not have vertical dimensions.
+        """
         tensor_dims = []
         tensor_coords = {}
         tensor_extra_attrs = {}
 
         # LOG.debug(f"{name=} {dims=}")
 
+        # lnsp is a surface variable: whatever the settings are, it has no level, level type, level per type
+        # or level and type dimension
+        if name != "<ALL VARIABLES>" and all(is_lnsp(f.get) for f in ds):
+            dims = [d for d in dims if not isinstance(d, VERTICAL_DIMS)]
+
         vals = ds.unique_values([d.key for d in dims])
+
+        if vertical_ds is not None and vertical_ds is not ds:
+            vertical_keys = [d.key for d in dims if isinstance(d, VERTICAL_DIMS)]
+            if len(vertical_ds) > 0:
+                vals.update(vertical_ds.unique_values(vertical_keys))
+            else:
+                vals.update({k: () for k in vertical_keys})
 
         # LOG.debug(f"unique_values={vals}")
         # LOG.debug(f"ensure_dims={self.profile.dims.ensure_dims}")

@@ -6,8 +6,6 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 #
-
-
 from typing import Any
 
 from earthkit.data.field.component.level_type import LevelTypes
@@ -34,16 +32,21 @@ for t in _TYPES:
         _XR_TYPES[k] = t
 
 
-def get_level(coord, selection):
-    if coord is None:
-        return None
+def get_raw_level(coord, selection):
     name = coord.name
 
     v = selection[name].values
     if len(v.shape) == 0:
-        return coord.normalise(v.item())
+        return v.item()
     else:
-        return coord.normalise(v[0])
+        return v[0]
+
+
+def get_level(coord, selection):
+    if coord is None:
+        return None
+
+    return coord.normalise(get_raw_level(coord, selection))
 
 
 def get_level_type(coord):
@@ -58,15 +61,48 @@ def get_level_type(coord):
 def from_xarray(owner, selection):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
-    coord = None
+    level_dim_coords = []
+    level_scalar_coords = []
+    level_aux_coords = []
     for c in owner.coordinates:
-        if isinstance(c, LevelCoordinate):
-            coord = c
+        if not isinstance(c, LevelCoordinate):
+            continue
+        if c.is_dim:
+            level_dim_coords.append(c)
+        elif c.scalar:
+            level_scalar_coords.append(c)
+        else:
+            level_aux_coords.append(c)
+
+    def _pick_hybrid(coords):
+        for c in coords:
+            if c.hybrid is not None:
+                return c
+        return None
+
+    coord = _pick_hybrid(level_dim_coords)
+    if coord is None:
+        coord = _pick_hybrid(level_scalar_coords)
+    if coord is None:
+        coord = _pick_hybrid(level_aux_coords)
+    if coord is None:
+        _coords = level_dim_coords + level_scalar_coords + level_aux_coords
+        if len(_coords) > 0:
+            coord = _coords[0]
 
     level = get_level(coord, selection)
     level_type = get_level_type(coord)
+    d = dict(level=level, level_type=level_type)
 
-    return dict(level=level, level_type=level_type)
+    if coord is not None and coord.hybrid is not None:
+        # the model level number of the field, when it is known, and the A/B of the whole model
+        number = coord.hybrid.level_number(get_raw_level(coord, selection))
+        if number is not None:
+            d["level"] = number
+            if coord.hybrid.coefficients is not None:
+                d["coefficients"] = coord.hybrid.coefficients
+
+    return d
 
 
 class XArrayVertical(RestoresComponentState, VerticalFieldComponentHandler):

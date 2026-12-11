@@ -64,6 +64,7 @@ class EarthkitBackendEntrypoint(BackendEntrypoint):
         dtype=None,
         array_namespace=None,
         errors=None,
+        surface_pressure=None,
     ):
         r"""
         filename_or_obj, str, Path or earthkit object
@@ -241,6 +242,32 @@ class EarthkitBackendEntrypoint(BackendEntrypoint):
             - ``"level_and_type"``:
               Produces a single combined dimension, ``"level_and_type"``,
               in which the level value and the level type are merged.
+
+        surface_pressure: dict, bool, None
+            Define how the variable providing the surface pressure is found for the ``ps`` term of the
+            formula of the CF hybrid sigma-pressure vertical coordinate. It is a dict with the optional
+            keys ``"lnsp"`` (logarithm of the surface pressure) and ``"sp"`` (surface pressure). Each value
+            is a dict or a list of dicts. A dict is a set of ``metadata key: value`` conditions that must
+            all be met by the first field of a variable (AND). The items of a list are alternatives (OR),
+            tried in the order they are listed. The keys are also tried in the order they are specified
+            in the dict. The first matching variable is used.
+            The default value (None) expands to the following unless the ``profile`` overwrites it:
+
+            .. code-block:: python
+
+                {
+                    "lnsp": [{"metadata.paramId": 152}, {"parameter.variable": "lnsp"}],
+                    "sp": [
+                        {"parameter.standard_name": "surface_air_pressure"},
+                        {"metadata.paramId": 134},
+                        {"parameter.variable": "sp"},
+                    ],
+                }
+
+            A value specified for ``surface_pressure`` replaces the default as a whole, it is not merged
+            with it. E.g. ``{"sp": {"parameter.variable": "psurf"}}`` only looks for sp variables
+            called "psurf". Any value that is False when converted to bool (``False``, ``{}`` or ``[]``)
+            disables the search for the surface pressure.
 
         squeeze: bool, None
             Remove dimensions which have only one valid value. Not applies to dimensions in
@@ -420,6 +447,7 @@ class EarthkitBackendEntrypoint(BackendEntrypoint):
                 array_namespace=array_namespace,
                 errors=errors,
                 allow_holes=allow_holes,
+                surface_pressure=surface_pressure,
             )
 
             return SingleDatasetBuilder(fieldlist, profile, from_xr=True, backend_kwargs=_kwargs).build()
