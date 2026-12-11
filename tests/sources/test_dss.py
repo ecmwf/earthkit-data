@@ -243,7 +243,8 @@ def test_dss_request_shapes(tmp_rcfile, monkeypatch, tmp_path, request_arg, expe
     with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
         s = DSSRetriever("reanalysis-era5-single-levels", request=request_arg)
 
-    assert [r for _, r in fake_client.submitted] == expected
+    # The requests can be submitted in parallel, so in any order
+    assert sorted(repr(r) for _, r in fake_client.submitted) == sorted(repr(r) for r in expected)
     assert all(dataset == "reanalysis-era5-single-levels" for dataset, _ in fake_client.submitted)
     paths = s.path if isinstance(s.path, (list, tuple)) else [s.path]
     assert len(paths) == len(expected)
@@ -288,6 +289,418 @@ def test_dss_cache(tmp_rcfile, monkeypatch, tmp_path):
     assert s1.path == s2.path
     assert s1.path != s3.path
     assert all(p.endswith(".grib") for p in s1.path)
+
+
+# ---------------------------------------------------------------------------------------
+# Licences and site policies
+# ---------------------------------------------------------------------------------------
+
+# The 403 bodies are the ones the server sends
+DATASET_LICENCE_403 = {
+    "type": "permission denied",
+    "title": "required licences not accepted",
+    "status": 403,
+    "detail": "Not all the required licences have been accepted; please visit "
+    "https://datastores.example.invalid/datasets/s2s-forecasts?tab=download#manage-licences "
+    "to accept the required licence(s).",
+}
+SITE_POLICY_403 = {
+    "type": "permission denied",
+    "title": "user didn't accept all required site policies",
+    "status": 403,
+    "detail": "Missing policies are: Terms of use of the ECMWF Data Store (rev. 12)",
+}
+MAINTENANCE_403 = {
+    "type": "permission denied",
+    "title": "permission denied",
+    "status": 403,
+    "detail": "Download temporarily closed due to planned system session.",
+}
+
+S2S_LICENCE_LINK = {
+    "rel": "license",
+    "href": "https://example.invalid/licences/s2s-licence.pdf",
+    "title": "S2S licence",
+    "rev": 5,
+    "id": "s2s-licence",
+}
+CC_BY_LINK = {
+    "rel": "license",
+    "href": "https://example.invalid/cc-by.pdf",
+    "title": "CC-BY licence",
+    "rev": 1,
+    "id": "cc-by",
+}
+SPDX_LINK = {"rel": "license", "href": "https://spdx.org/licenses/CC-BY-4.0", "title": "CC-BY"}
+
+PORTAL_LICENCES = [
+    {"id": "terms-of-use-cds", "revision": 13, "label": "Terms of use of the Copernicus Climate Data Store"},
+    {
+        "id": "terms-of-use-ecds",
+        "revision": 12,
+        "label": "Terms of use of the ECMWF Data Store",
+        "attachment_url": "https://example.invalid/terms-of-use-ecds.pdf",
+    },
+    {"id": "ads-data-protection-privacy-statement", "revision": 1, "label": "Data protection and privacy statement"},
+    {"id": "data-protection-privacy-statement", "revision": 24, "label": "Data protection and privacy statement"},
+]
+
+
+def http_error(body, status=403):
+    import json
+
+    import requests
+
+    response = requests.Response()
+    response.status_code = status
+    response._content = json.dumps(body).encode()
+    response.headers["Content-Type"] = "application/json"
+    response.url = "https://datastores.example.invalid/api/retrieve/v1/processes/x/execution"
+    return requests.HTTPError(f"{status} Client Error\n{body.get('title')}\n{body.get('detail')}", response=response)
+
+
+class FakeCollection:
+    def __init__(self, links):
+        self.json = {"id": "x", "links": links}
+
+
+class FakeLicenceClient(FakeDSSClient):
+    """A DSS client rejecting the requests until the required licences are accepted.
+
+    ``required`` maps (id, revision) to the 403 body sent while it is not accepted.
+    """
+
+    def __init__(self, required, accepted=(), links=(), always=None):
+        super().__init__()
+        self.required = dict(required)
+        self.accepted = set(accepted)
+        self.links = list(links)
+        self.always = always
+        self.accept_calls = []
+        self.lock = __import__("threading").Lock()
+
+    def submit(self, dataset, request):
+        if self.always is not None:
+            raise http_error(self.always)
+        with self.lock:
+            for licence, body in self.required.items():
+                if licence not in self.accepted:
+                    raise http_error(body)
+        return super().submit(dataset, request)
+
+    def get_accepted_licences(self, scope=None):
+        return [{"id": i, "revision": r} for i, r in self.accepted]
+
+    def get_collection(self, dataset):
+        return FakeCollection(self.links)
+
+    def get_licences(self, scope=None):
+        assert scope == "portal"
+        return PORTAL_LICENCES
+
+    def accept_licence(self, licence_id, revision):
+        with self.lock:
+            self.accept_calls.append((licence_id, revision))
+            self.accepted.add((licence_id, revision))
+        return {"id": licence_id, "revision": revision}
+
+
+@pytest.fixture
+def offline(tmp_rcfile, tmp_path):
+    with config.temporary({"cache-policy": "user", "user-cache-directory": str(tmp_path / "cache")}):
+        yield
+
+
+@pytest.fixture
+def answers(monkeypatch):
+    """Make the session interactive and answer the questions from a list."""
+
+    def install(*replies, interactive=True):
+        asked = []
+        monkeypatch.setattr(dss_module, "_interactive", lambda: interactive)
+
+        def fake_input(question):
+            asked.append(question)
+            return replies[len(asked) - 1]
+
+        monkeypatch.setattr("builtins.input", fake_input)
+        return asked
+
+    return install
+
+
+def s2s_client(**kwargs):
+    return FakeLicenceClient(
+        required={("s2s-licence", 5): DATASET_LICENCE_403},
+        accepted={("cc-by", 1)},
+        links=[S2S_LICENCE_LINK, CC_BY_LINK, SPDX_LINK],
+        **kwargs,
+    )
+
+
+def retrieve_with(fake_client, monkeypatch, **kwargs):
+    monkeypatch.setattr(DSSRetriever, "client", lambda self: fake_client)
+    return DSSRetriever("s2s-forecasts", request=dict(param="2t"), **kwargs)
+
+
+@pytest.mark.parametrize(
+    "body,expected",
+    [
+        (DATASET_LICENCE_403, "dataset"),
+        (SITE_POLICY_403, "site"),
+        (MAINTENANCE_403, None),
+    ],
+)
+def test_dss_licence_error_kind(body, expected):
+    assert dss_module._licence_error_kind(http_error(body)) == expected
+
+
+def test_dss_licence_error_kind_needs_a_403():
+    assert dss_module._licence_error_kind(http_error(DATASET_LICENCE_403, status=400)) is None
+    assert dss_module._licence_error_kind(ValueError("required licences not accepted")) is None
+
+
+def test_dss_dataset_licences_from_the_catalogue():
+    c = s2s_client()
+    # only the links naming a data store licence: the SPDX link has no id
+    assert [(x.id, x.revision) for x in dss_module.dataset_licences(c, "s2s-forecasts")] == [
+        ("s2s-licence", 5),
+        ("cc-by", 1),
+    ]
+    assert [(x.id, x.revision) for x in dss_module._missing_dataset_licences(c, "s2s-forecasts")] == [
+        ("s2s-licence", 5)
+    ]
+
+
+def test_dss_an_older_revision_is_not_enough():
+    c = s2s_client()
+    c.accepted.add(("s2s-licence", 4))
+    assert [(x.id, x.revision) for x in dss_module._missing_dataset_licences(c, "s2s-forecasts")] == [
+        ("s2s-licence", 5)
+    ]
+
+
+def test_dss_site_policies_from_the_error():
+    found, unknown = dss_module._missing_site_policies(FakeLicenceClient({}), http_error(SITE_POLICY_403))
+    assert [(x.id, x.revision) for x in found] == [("terms-of-use-ecds", 12)]
+    assert found[0].url == "https://example.invalid/terms-of-use-ecds.pdf"
+    assert unknown == []
+
+
+def test_dss_several_site_policies_from_the_error():
+    body = dict(
+        SITE_POLICY_403,
+        detail="Missing policies are: Data protection and privacy statement (rev. 24), "
+        "Terms of use of the ECMWF Data Store (rev. 12), Some new policy (rev. 1)",
+    )
+    found, unknown = dss_module._missing_site_policies(FakeLicenceClient({}), http_error(body))
+    # the revision tells apart the policies with the same label
+    assert [(x.id, x.revision) for x in found] == [
+        ("data-protection-privacy-statement", 24),
+        ("terms-of-use-ecds", 12),
+    ]
+    assert unknown == ["Some new policy (rev. 1)"]
+
+
+def test_dss_accept_licences_option(offline, monkeypatch, answers, caplog):
+    asked = answers()
+    c = s2s_client()
+    with caplog.at_level("WARNING", logger="earthkit.data.sources.dss"):
+        s = retrieve_with(c, monkeypatch, accept_licences=True)
+
+    assert c.accept_calls == [("s2s-licence", 5)]
+    assert len(c.submitted) == 1
+    assert len(s.path) == 1
+    assert asked == []
+    assert "s2s-licence" in caplog.text
+
+
+def test_dss_licences_accepted_when_the_user_says_yes(offline, monkeypatch, answers, capsys):
+    asked = answers("y")
+    c = s2s_client()
+    retrieve_with(c, monkeypatch)
+
+    assert len(asked) == 1
+    assert c.accept_calls == [("s2s-licence", 5)]
+    assert len(c.submitted) == 1
+    out = capsys.readouterr().out
+    # the user is shown what is being accepted and where to read it
+    assert "S2S licence" in out and "https://example.invalid/licences/s2s-licence.pdf" in out
+
+
+@pytest.mark.parametrize("reply", ["n", "", "no", "maybe"])
+def test_dss_licences_not_accepted_when_the_user_does_not_say_yes(offline, monkeypatch, answers, reply):
+    answers(reply)
+    c = s2s_client()
+    with pytest.raises(dss_module.LicenceNotAcceptedError) as ei:
+        retrieve_with(c, monkeypatch)
+
+    assert c.accept_calls == []
+    assert c.submitted == []
+    assert [(x.id, x.revision) for x in ei.value.licences] == [("s2s-licence", 5)]
+    assert isinstance(ei.value, PermissionError)
+
+
+def test_dss_licences_not_asked_without_a_terminal(offline, monkeypatch, answers):
+    asked = answers(interactive=False)
+    c = s2s_client()
+    with pytest.raises(dss_module.LicenceNotAcceptedError) as ei:
+        retrieve_with(c, monkeypatch)
+
+    assert asked == []
+    assert c.accept_calls == []
+    message = str(ei.value)
+    assert "s2s-licence" in message and "https://example.invalid/licences/s2s-licence.pdf" in message
+    assert "accept_licences=True" in message
+    assert "accept_licences('s2s-forecasts')" in message
+    # the server message carries the link to the web page managing the licences
+    assert "manage-licences" in message
+
+
+def test_dss_licences_not_asked_with_prompt_false(offline, monkeypatch, answers):
+    asked = answers("y")
+    c = s2s_client()
+    with pytest.raises(dss_module.LicenceNotAcceptedError):
+        retrieve_with(c, monkeypatch, prompt=False)
+
+    assert asked == []
+    assert c.accept_calls == []
+
+
+def test_dss_licences_asked_once_for_parallel_requests(offline, monkeypatch, answers):
+    asked = answers("y")
+    c = s2s_client()
+    monkeypatch.setattr(DSSRetriever, "client", lambda self: c)
+    with config.temporary("number-of-download-threads", 4):
+        s = DSSRetriever("s2s-forecasts", request=dict(param=["2t", "msl", "tp", "sp"], split_on="param"))
+
+    assert len(asked) == 1
+    assert c.accept_calls == [("s2s-licence", 5)]
+    assert len(c.submitted) == 4
+    assert len(s.path) == 4
+
+
+def test_dss_licences_declined_once_for_parallel_requests(offline, monkeypatch, answers):
+    asked = answers("n", "n", "n", "n")
+    c = s2s_client()
+    monkeypatch.setattr(DSSRetriever, "client", lambda self: c)
+    with config.temporary("number-of-download-threads", 4):
+        with pytest.raises(dss_module.LicenceNotAcceptedError):
+            DSSRetriever("s2s-forecasts", request=dict(param=["2t", "msl", "tp", "sp"], split_on="param"))
+
+    assert len(asked) == 1
+    assert c.accept_calls == []
+
+
+def test_dss_site_policy_accepted(offline, monkeypatch, answers):
+    answers()
+    c = FakeLicenceClient(required={("terms-of-use-ecds", 12): SITE_POLICY_403})
+    retrieve_with(c, monkeypatch, accept_licences=True)
+
+    assert c.accept_calls == [("terms-of-use-ecds", 12)]
+    assert len(c.submitted) == 1
+
+
+def test_dss_site_policy_then_dataset_licence(offline, monkeypatch, answers):
+    asked = answers("y", "y")
+    c = s2s_client()
+    # the site policy is checked first, then the licence of the dataset
+    c.required = {("terms-of-use-ecds", 12): SITE_POLICY_403, ("s2s-licence", 5): DATASET_LICENCE_403}
+    retrieve_with(c, monkeypatch)
+
+    assert len(asked) == 2
+    assert c.accept_calls == [("terms-of-use-ecds", 12), ("s2s-licence", 5)]
+    assert len(c.submitted) == 1
+
+
+def test_dss_unknown_site_policy(offline, monkeypatch, answers):
+    answers()
+    body = dict(SITE_POLICY_403, detail="Missing policies are: Some new policy (rev. 1)")
+    c = FakeLicenceClient(required={("some-new-policy", 1): body})
+    with pytest.raises(dss_module.LicenceNotAcceptedError) as ei:
+        retrieve_with(c, monkeypatch, accept_licences=True)
+
+    assert "Some new policy (rev. 1)" in str(ei.value)
+    assert c.accept_calls == []
+
+
+def test_dss_other_403_is_not_a_licence_error(offline, monkeypatch, answers):
+    import requests
+
+    asked = answers("y")
+    c = s2s_client(always=MAINTENANCE_403)
+    with pytest.raises(requests.HTTPError) as ei:
+        retrieve_with(c, monkeypatch, accept_licences=True)
+
+    assert not isinstance(ei.value, dss_module.LicenceNotAcceptedError)
+    assert asked == []
+    assert c.accept_calls == []
+
+
+def test_dss_still_rejected_after_accepting(offline, monkeypatch, answers):
+    answers()
+    # the catalogue does not name the licence the server wants
+    c = FakeLicenceClient(
+        required={("hidden-licence", 1): DATASET_LICENCE_403}, accepted={("cc-by", 1)}, links=[CC_BY_LINK]
+    )
+    with pytest.raises(dss_module.LicenceNotAcceptedError) as ei:
+        retrieve_with(c, monkeypatch, accept_licences=True)
+
+    assert "still rejected" in str(ei.value)
+    assert "manage-licences" in str(ei.value)
+    assert c.accept_calls == []
+
+
+@pytest.fixture
+def helper_client(monkeypatch):
+    c = s2s_client()
+    monkeypatch.setattr(dss_module, "client", lambda use_prompt, url=None, key=None: c)
+    return c
+
+
+def test_dss_accept_licences_helper_without_asking(helper_client, answers):
+    asked = answers()
+    accepted = dss_module.accept_licences("s2s-forecasts", confirm=False)
+
+    assert [(x.id, x.revision) for x in accepted] == [("s2s-licence", 5)]
+    assert helper_client.accept_calls == [("s2s-licence", 5)]
+    assert asked == []
+
+    # nothing left to accept
+    assert dss_module.accept_licences("s2s-forecasts", confirm=False) == []
+    assert helper_client.accept_calls == [("s2s-licence", 5)]
+
+
+def test_dss_accept_licences_helper_asks(helper_client, answers):
+    asked = answers("y")
+    dss_module.accept_licences("s2s-forecasts")
+    assert len(asked) == 1
+    assert helper_client.accept_calls == [("s2s-licence", 5)]
+
+
+def test_dss_accept_licences_helper_declined(helper_client, answers):
+    answers("n")
+    with pytest.raises(dss_module.LicenceNotAcceptedError):
+        dss_module.accept_licences("s2s-forecasts")
+    assert helper_client.accept_calls == []
+
+
+def test_dss_accept_licences_helper_without_a_terminal(helper_client, answers):
+    asked = answers(interactive=False)
+    with pytest.raises(dss_module.LicenceNotAcceptedError) as ei:
+        dss_module.accept_licences("s2s-forecasts")
+
+    assert asked == []
+    assert "confirm=False" in str(ei.value)
+    assert helper_client.accept_calls == []
+
+
+def test_dss_from_source_passes_accept_licences(offline, monkeypatch, answers):
+    answers()
+    c = s2s_client()
+    monkeypatch.setattr(DSSRetriever, "client", lambda self: c)
+    from_source("dss", "s2s-forecasts", request=dict(param="2t"), accept_licences=True)
+    assert c.accept_calls == [("s2s-licence", 5)]
 
 
 @pytest.mark.long_test

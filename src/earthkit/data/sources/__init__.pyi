@@ -188,6 +188,7 @@ def from_source(
     prompt: bool = True,
     url: str | None = None,
     key: str | None = None,
+    accept_licences: bool = False,
     skip_unknown_warning: bool | None = None,
 ) -> Data: ...
 @overload

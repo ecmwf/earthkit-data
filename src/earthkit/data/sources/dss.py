@@ -9,12 +9,19 @@
 
 import logging
 import os
+import re
+import sys
+import threading
+from dataclasses import dataclass
 
 try:
     from ecmwf.datastores import Client
 except ImportError:
     raise ImportError("DSS access requires 'ecmwf-datastores-client' to be installed")
 
+import requests
+
+from earthkit.data.core.ipython import ipython_active
 from earthkit.data.utils.request import FileRequestRetriever, RequestBuilder
 
 from .file import FileSource
@@ -127,6 +134,214 @@ def client(use_prompt, url=None, key=None):
     return Client(url=url, key=key)
 
 
+# ---------------------------------------------------------------------------------------
+# Licences and site policies
+# ---------------------------------------------------------------------------------------
+#
+# The server rejects a request with a 403 when the user has not accepted
+#
+# - a licence of the dataset: the error title is "required licences not accepted", and
+#   the error names no licence. The licences of a dataset are the "license" links of its
+#   catalogue entry that carry an "id" and a "rev".
+# - a site policy, e.g. the terms of use of the data store: the error says the user
+#   "didn't accept all required site policies" and lists them as "<label> (rev. <n>)".
+#   The label is matched to the id in the list of the "portal" licences.
+#
+# Accepting is a legal agreement, so it is only done with the user's consent: an
+# explicit accept_licences=True, or a "yes" to the question asked in an interactive
+# session.
+
+DATASET_LICENCE_ERROR_TITLE = "required licences not accepted"
+SITE_POLICY_ERROR_TEXT = "site polic"
+_SITE_POLICY_RE = re.compile(r"([^,:\n]+?)\s*\(rev\.\s*(\d+)\)")
+
+# Requests downloaded in parallel can hit the same 403: ask and accept one at a time
+_LICENCE_LOCK = threading.Lock()
+
+
+class LicenceNotAcceptedError(PermissionError):
+    """A retrieval needs licences or site policies the user has not accepted.
+
+    The ``licences`` attribute holds the :class:`Licence` objects concerned, when known.
+    """
+
+    def __init__(self, message, licences=()):
+        super().__init__(message)
+        self.licences = list(licences)
+
+
+@dataclass(frozen=True)
+class Licence:
+    """A licence or site policy of the data stores."""
+
+    id: str
+    revision: int
+    label: str
+    url: str | None = None
+
+    def __str__(self):
+        s = f"{self.label} ({self.id}, revision {self.revision})"
+        if self.url:
+            s += f": {self.url}"
+        return s
+
+
+def _error_json(exc):
+    try:
+        j = exc.response.json()
+    except Exception:
+        return {}
+    return j if isinstance(j, dict) else {}
+
+
+def _licence_error_kind(exc):
+    """Tell whether ``exc`` is a 403 for licences ("dataset") or site policies ("site").
+
+    Other 403s, e.g. when downloads are closed for maintenance, give None.
+    """
+    response = getattr(exc, "response", None)
+    if not isinstance(exc, requests.HTTPError) or response is None or response.status_code != 403:
+        return None
+
+    j = _error_json(exc)
+    if str(j.get("title", "")).strip().lower() == DATASET_LICENCE_ERROR_TITLE:
+        return "dataset"
+
+    text = "\n".join([str(j.get("title", "")), str(j.get("detail", "")), str(exc)])
+    if SITE_POLICY_ERROR_TEXT in text.lower():
+        return "site"
+    return None
+
+
+def _server_message(exc):
+    j = _error_json(exc)
+    return str(j.get("detail") or j.get("title") or exc)
+
+
+def _accepted(client):
+    return {(str(x["id"]), int(x["revision"])) for x in client.get_accepted_licences(scope="all")}
+
+
+def dataset_licences(client, dataset):
+    """The licences of ``dataset``, from the "license" links of its catalogue entry."""
+    links = client.get_collection(dataset).json.get("links", [])
+    return [
+        Licence(id=str(x["id"]), revision=int(x["rev"]), label=x.get("title") or str(x["id"]), url=x.get("href"))
+        for x in links
+        if x.get("rel") == "license" and x.get("id") is not None and x.get("rev") is not None
+    ]
+
+
+def _missing_dataset_licences(client, dataset):
+    accepted = _accepted(client)
+    return [x for x in dataset_licences(client, dataset) if (x.id, x.revision) not in accepted]
+
+
+def _missing_site_policies(client, exc):
+    """The site policies named by the 403 ``exc``.
+
+    Returns the policies found in the list of the portal licences and the
+    "<label> (rev. <n>)" names that could not be found there.
+    """
+    j = _error_json(exc)
+    text = str(j.get("detail", "")) if j else str(exc)
+    if "(rev." not in text:
+        text = str(exc)
+
+    portal = {}
+    for x in client.get_licences(scope="portal"):
+        key = (str(x.get("label", "")).strip().casefold(), int(x["revision"]))
+        portal[key] = Licence(
+            id=str(x["id"]), revision=int(x["revision"]), label=x.get("label") or x["id"], url=x.get("attachment_url")
+        )
+
+    found, unknown = [], []
+    for label, rev in _SITE_POLICY_RE.findall(text):
+        label = label.strip()
+        if label.lower().startswith("missing policies are"):
+            continue
+        licence = portal.get((label.casefold(), int(rev)))
+        if licence is None:
+            unknown.append(f"{label} (rev. {rev})")
+        elif licence not in found:
+            found.append(licence)
+    return found, unknown
+
+
+def _interactive():
+    stdin = sys.stdin
+    return bool(ipython_active) or (stdin is not None and stdin.isatty())
+
+
+def _ask(licences, what):
+    print(f"\n{what}:")
+    for x in licences:
+        print(f"  - {x}")
+    print("Please read them before accepting.")
+    answer = input("Do you accept them? [y/N]: ")
+    return answer.strip().lower() in ("y", "yes")
+
+
+def _accept(client, licences, *, accept, ask, what, how):
+    """Accept ``licences`` when the user consents.
+
+    The consent is ``accept=True``, or a "yes" to the question asked when ``ask``
+    is True and the session is interactive. Otherwise a LicenceNotAcceptedError is
+    raised, ``how`` telling how to accept them.
+    """
+    listing = "\n".join(f"  - {x}" for x in licences)
+
+    if not accept:
+        if not (ask and _interactive()):
+            raise LicenceNotAcceptedError(f"{what}:\n{listing}\n{how}", licences)
+        if not _ask(licences, what):
+            raise LicenceNotAcceptedError(f"{what}, and you did not accept them:\n{listing}", licences)
+
+    for x in licences:
+        client.accept_licence(x.id, revision=x.revision)
+        LOG.warning("Accepted %s", x)
+
+
+def accept_licences(dataset, *, confirm=True, url=None, key=None):
+    """Accept the licences of a DSS dataset that have not been accepted yet.
+
+    Parameters
+    ----------
+    dataset : str
+        The dataset (collection) name.
+    confirm : bool
+        When True (default), the licences are listed and the user is asked to
+        accept them; a LicenceNotAcceptedError is raised when the user does not
+        accept them or the session is not interactive. When False, the licences
+        are accepted without asking.
+    url, key : str or None
+        The API url and key, as in the dss source.
+
+    Returns
+    -------
+    list of Licence
+        The licences accepted. Empty when all of them had already been accepted.
+    """
+    c = client(_interactive(), url=url, key=key)
+    with _LICENCE_LOCK:
+        missing = _missing_dataset_licences(c, dataset)
+        if not missing:
+            LOG.info("All the licences of dataset '%s' have already been accepted", dataset)
+            return []
+        _accept(
+            c,
+            missing,
+            accept=not confirm,
+            ask=confirm,
+            what=f"The dataset '{dataset}' requires licences you have not accepted",
+            how=(
+                "Read them, then accept them with "
+                f"earthkit.data.sources.dss.accept_licences({dataset!r}, confirm=False)."
+            ),
+        )
+        return missing
+
+
 class DSSRetriever(FileSource):
     """Retrieve data from the ECMWF Data Stores Service (DSS).
 
@@ -135,7 +350,8 @@ class DSSRetriever(FileSource):
 
     Signature::
 
-        DSSRetriever(dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None)
+        DSSRetriever(dataset, *, request, prompt=True, url=None, key=None, accept_licences=False,
+                     skip_unknown_warning=None)
 
     Parameters
     ----------
@@ -149,13 +365,20 @@ class DSSRetriever(FileSource):
         When True (default) and no credentials are configured, the user is asked
         for them and they are saved to ``~/.ecmwfdatastoresrc`` (or to the file
         pointed to by ``ECMWF_DATASTORES_RC_FILE``). When False no prompt is
-        issued and a ``FileNotFoundError`` is raised instead.
+        issued and a ``FileNotFoundError`` is raised instead. Also controls the
+        question asked when the server rejects a request because licences or site
+        policies have not been accepted: when True and the session is
+        interactive, they are listed and the user is asked to accept them.
     url : str or None
         The API url. When None (default) it is taken from the
         ``ECMWF_DATASTORES_URL`` environment variable or the RC file.
     key : str or None
         The API key. When None (default) it is taken from the
         ``ECMWF_DATASTORES_KEY`` environment variable or the RC file.
+    accept_licences : bool
+        When True, the licences of the dataset and the site policies the server
+        says have not been accepted are accepted without asking, then the
+        request is sent again. Default is False. Only use it after reading them.
     skip_unknown_warning : bool or None
         When True, hide the "Unknown file type, no reader available" log
         warning for files the download contains but no reader handles. When
@@ -169,10 +392,21 @@ class DSSRetriever(FileSource):
 
     Signature::
 
-        from_source("dss", dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None)
+        from_source("dss", dataset, *, request, prompt=True, url=None, key=None, accept_licences=False,
+                    skip_unknown_warning=None)
     """
 
-    def __init__(self, dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None):
+    def __init__(
+        self,
+        dataset,
+        *,
+        request,
+        prompt=True,
+        url=None,
+        key=None,
+        accept_licences=False,
+        skip_unknown_warning=None,
+    ):
         super().__init__()
 
         if not isinstance(dataset, str):
@@ -182,6 +416,9 @@ class DSSRetriever(FileSource):
         self.prompt = prompt
         self._url = url
         self._key = key
+        self.accept_licences = bool(accept_licences)
+        # the licences the user said no to: not asked again for the other requests
+        self._declined = set()
 
         # Expands split_on and turns the request into a list of requests. No
         # normaliser: the requests reach the server as the user wrote them.
@@ -220,11 +457,67 @@ class DSSRetriever(FileSource):
         )
 
     def _download(self, dataset, request, target):
-        remote = self.client().submit(dataset, request)
+        remote = self._submit(self.client(), dataset, request)
         LOG.info("DSS request %s submitted for dataset '%s'", remote.request_id, dataset)
         results = remote.get_results()
         self.source_filename = results.location.split("/")[-1]
         results.download(target)
+
+    def _submit(self, client, dataset, request):
+        """Submit the request, accepting the licences it needs when the user consents."""
+        handled = set()
+        while True:
+            try:
+                return client.submit(dataset, request)
+            except requests.HTTPError as e:
+                kind = _licence_error_kind(e)
+                if kind is None:
+                    raise
+                if kind in handled:
+                    # accepting what could be found did not help
+                    raise LicenceNotAcceptedError(
+                        f"The request for dataset '{dataset}' is still rejected: {_server_message(e)}"
+                    ) from e
+                handled.add(kind)
+                self._handle_licence_error(client, dataset, kind, e)
+
+    def _handle_licence_error(self, client, dataset, kind, exc):
+        how = f"Read them, then accept them by passing accept_licences=True to from_source('dss', {dataset!r}, ...)"
+
+        with _LICENCE_LOCK:
+            if kind == "dataset":
+                missing = _missing_dataset_licences(client, dataset)
+                what = f"The dataset '{dataset}' requires licences you have not accepted"
+                how += f", by calling earthkit.data.sources.dss.accept_licences({dataset!r})"
+                if not missing:
+                    # another request may have accepted them meanwhile: try again
+                    return
+            else:
+                missing, unknown = _missing_site_policies(client, exc)
+                what = "The data store requires site policies you have not accepted"
+                if unknown:
+                    raise LicenceNotAcceptedError(
+                        f"{what}, which could not be identified: {', '.join(unknown)}. "
+                        f"Accept them on the data store web portal. Server message: {_server_message(exc)}",
+                        missing,
+                    ) from exc
+                if not missing:
+                    return
+
+            how += f", or on the data store web portal. Server message: {_server_message(exc)}"
+
+            declined = [x for x in missing if x in self._declined]
+            if declined:
+                raise LicenceNotAcceptedError(
+                    f"{what}, and you did not accept them:\n" + "\n".join(f"  - {x}" for x in declined),
+                    declined,
+                ) from exc
+
+            try:
+                _accept(client, missing, accept=self.accept_licences, ask=self.prompt, what=what, how=how)
+            except LicenceNotAcceptedError as e:
+                self._declined.update(missing)
+                raise e from exc
 
     def client(self):
         return client(self.prompt, url=self._url, key=self._key)

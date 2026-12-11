@@ -828,7 +828,7 @@ cmems
 dss
 ---
 
-.. py:function:: from_source("dss", dataset, *, request, prompt=True, url=None, key=None, skip_unknown_warning=None)
+.. py:function:: from_source("dss", dataset, *, request, prompt=True, url=None, key=None, accept_licences=False, skip_unknown_warning=None)
   :noindex:
 
   *New in version 1.5.0*
@@ -840,11 +840,12 @@ dss
   :param str dataset: The name of the dataset
   :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. It may contain the :ref:`split_on <split_on>` key. This argument is required and can only be specified by keyword, i.e. the request cannot be given as positional arguments or as separate keyword arguments.
   :type request: dict, list/tuple of dicts
-  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials when none are configured (see below) and the answers are written into the RC file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when no credentials are configured.
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials when none are configured (see below) and the answers are written into the RC file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when no credentials are configured. It also controls whether the user is asked to accept the licences and site policies a request needs (see :ref:`below <data-sources-dss-licences>`).
   :param url: The API url. When ``None`` (default), it is taken from the configuration (see below). When specified, it is also part of the :ref:`cache <caching>` key, since different data stores can serve datasets with the same name.
   :type url: str or None
   :param key: The API key. When ``None`` (default), it is taken from the configuration (see below).
   :type key: str or None
+  :param bool accept_licences: If ``True``, the dataset licences and site policies that the server reports as not accepted are accepted without asking, and the request is sent again. Only use it after reading them. Default is ``False``.
   :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``.
   :type skip_unknown_warning: bool or None
 
@@ -856,10 +857,26 @@ dss
 
     The credentials are read in the same way as ecmwf-datastores-client_ does: the ``url`` and ``key`` not given as arguments are taken from the ``ECMWF_DATASTORES_URL`` and ``ECMWF_DATASTORES_KEY`` environment variables, or from the RC file ``~/.ecmwfdatastoresrc``. The location of the RC file can be changed with the ``ECMWF_DATASTORES_RC_FILE`` environment variable. The RC file contains one ``url: ...`` and one ``key: ...`` line, the same format as ``~/.cdsapirc``.
 
+  .. _data-sources-dss-licences:
+
   .. note::
 
-    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's web page.
-    Retrievals for datasets with an unaccepted licence are rejected.
+    Before downloading data you have to accept the licences of the dataset and the site policies of the data store, e.g. its terms of use. When the server rejects a request because some of them have not been accepted:
+
+    - with ``accept_licences=True``, they are accepted and the request is sent again
+    - otherwise, when ``prompt=True`` and the session is interactive, they are listed with a link to their text and you are asked whether to accept them. If you answer yes, they are accepted and the request is sent again
+    - otherwise a ``LicenceNotAcceptedError`` (a ``PermissionError``) is raised, listing them
+
+    The licences of a dataset can also be accepted beforehand:
+
+    .. code-block:: python
+
+        from earthkit.data.sources.dss import accept_licences
+
+        accept_licences("s2s-forecasts")  # asks before accepting
+        accept_licences("s2s-forecasts", confirm=False)  # accepts without asking
+
+    They can also be accepted on the dataset's web page.
 
   The following example retrieves 2m temperature and mean sea level pressure data from the ``reanalysis-era5-single-levels`` dataset in GRIB format:
 

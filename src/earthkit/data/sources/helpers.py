@@ -401,6 +401,7 @@ def _from_dss(
     prompt: bool = True,
     url: str | None = None,
     key: str | None = None,
+    accept_licences: bool = False,
     skip_unknown_warning: bool | None = None,
 ) -> Data:
     from earthkit.data.sources.dss import DSSRetriever
@@ -411,6 +412,7 @@ def _from_dss(
         prompt=prompt,
         url=url,
         key=key,
+        accept_licences=accept_licences,
         **_given(skip_unknown_warning=skip_unknown_warning),
     )
     return _to_data(src, "dss")
