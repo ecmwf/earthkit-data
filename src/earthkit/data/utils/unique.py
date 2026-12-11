@@ -16,7 +16,7 @@ def build_remapping(remapping, patch):
         from earthkit.data.core.order import build_remapping
 
         remapping = build_remapping(remapping, patch)
-    return None
+    return remapping
 
 
 class UniqueValuesCache:
