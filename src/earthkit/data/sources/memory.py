@@ -110,6 +110,4 @@ class MemorySource(MemoryBaseSource):
         return self._reader_
 
     def to_data_object(self):
-        from earthkit.data.data.source import SourceData
-
-        return SourceData(self)
+        return self._reader.to_data_object()
