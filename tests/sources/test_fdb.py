@@ -17,6 +17,7 @@ import pytest
 
 from earthkit.data import from_source
 from earthkit.data.core.temporary import temp_directory
+from earthkit.data.utils.exceptions import EmptyFileError
 from earthkit.data.utils.testing import NO_FDB, NO_PROD_FDB, earthkit_examples_file, earthkit_test_data_file
 
 
@@ -151,6 +152,50 @@ def test_fdb_user_config_core():
 
         fl = from_source("fdb", request=request, stream=False, config=config, user_config=user_config).to_fieldlist()
         assert len(fl) == 1
+        assert fl.get("parameter.variable") == ["2t"]
+
+
+@pytest.mark.skipif(NO_FDB, reason="No access to FDB")
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "no_stream"])
+@pytest.mark.parametrize("lazy", [True, False], ids=["lazy", "not_lazy"])
+def test_fdb_fuzzy_flag(stream, lazy):
+    with temp_directory() as tmpdir:
+        config = make_fdb_config(os.path.join(tmpdir, "_fdb"))
+        ds = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist()
+        _create_fdb_with_grib_data(config, ds)
+
+        incomplete_request = {
+            "class": "od",
+            "expver": "0001",
+            "stream": "oper",
+            "date": "20200513",
+            "time": 1200,
+            "type": "an",
+            "levtype": "sfc",
+            "param": [167],
+        }
+        fieldlist_kwargs = {"read_all": True} if stream else {}
+
+        # only the non-lazy, non-stream path writes a file, which is empty when nothing matches;
+        # the lazy path ignores stream and returns an empty fieldlist instead
+        if not stream and not lazy:
+            with pytest.raises(EmptyFileError):
+                from_source(
+                    "fdb", request=incomplete_request, stream=stream, config=config, fuzzy=False, lazy=lazy
+                ).to_fieldlist()
+        else:
+            fl = from_source(
+                "fdb", request=incomplete_request, stream=stream, config=config, fuzzy=False, lazy=lazy
+            ).to_fieldlist(**fieldlist_kwargs)
+            assert len(fl) == 0, "Expected empty fieldlist for incomplete request with fuzzy=False, got {}".format(
+                len(fl)
+            )
+
+        fl = from_source(
+            "fdb", request=incomplete_request, stream=stream, config=config, fuzzy=True, lazy=lazy
+        ).to_fieldlist(**fieldlist_kwargs)
+
+        assert len(fl) == 1, "Expected one field for incomplete request with fuzzy=True, got {}".format(len(fl))
         assert fl.get("parameter.variable") == ["2t"]
 
 

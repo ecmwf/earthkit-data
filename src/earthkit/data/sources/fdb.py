@@ -26,7 +26,18 @@ from earthkit.data.utils.request import RequestBuilder, RequestMapper
 LOG = logging.getLogger(__name__)
 
 
-class FDBSource(Source):
+class _FDBDataHandleResolver:
+    def get_data_handle(self, fdb: "pyfdb.FDB", request, fuzzy) -> "pyfdb.DataHandle":
+        if fuzzy:
+            data_handle = next(iter(fdb.list(request))).data_handle
+            if data_handle is None:
+                raise ValueError("FDB list upon request returned no data")
+            return data_handle
+        else:
+            return fdb.retrieve(request)
+
+
+class FDBSource(Source, _FDBDataHandleResolver):
     # pyfdb renamed the "userconfig" option of FDB() to "user_config". True when the
     # installed pyfdb uses the new name. Lazily determined by _use_user_config_option().
     _has_user_config_option = None
@@ -40,6 +51,7 @@ class FDBSource(Source):
         userconfig=None,
         user_config=None,
         lazy=False,
+        fuzzy=False,
         skip_unknown_warning: bool | None = None,
         **kwargs,
     ):
@@ -61,6 +73,7 @@ class FDBSource(Source):
             user_config = userconfig
 
         self.lazy = lazy
+        self.fuzzy = fuzzy
         self._fdb_kwargs = {}
         if config is not None:
             self._fdb_kwargs["config"] = config
@@ -129,47 +142,52 @@ class FDBSource(Source):
         if not self.lazy:
             fdb = pyfdb.FDB(**self._fdb_kwargs)
             if self.stream:
-                stream = fdb.retrieve(self.request)
+                stream = self.get_data_handle(fdb, self.request, self.fuzzy)
                 if hasattr(stream, "open") and callable(stream.open):
                     stream.open()
                 return StreamSource(stream, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
             else:
-                return FDBFileSource(fdb, self.request, skip_unknown_warning=self.skip_unknown_warning)
+                return FDBFileSource(
+                    fdb, self.request, fuzzy=self.fuzzy, skip_unknown_warning=self.skip_unknown_warning
+                )
         else:
-            mapper = FDBRequestMapper(self.request, fdb_kwargs=self._fdb_kwargs)
-            retriever = FDBRetriever(self._fdb_kwargs)
+            mapper = FDBRequestMapper(self.request, fuzzy=self.fuzzy, fdb_kwargs=self._fdb_kwargs)
+            retriever = FDBRetriever(self._fdb_kwargs, fuzzy=self.fuzzy)
             from earthkit.data.field.grib.virtual import VirtualGribFieldList
 
             return VirtualGribFieldList(mapper, retriever)
 
 
-class FDBFileSource(FileSource):
-    def __init__(self, fdb, request, skip_unknown_warning=None):
+class FDBFileSource(FileSource, _FDBDataHandleResolver):
+    def __init__(self, fdb: "pyfdb.FDB", request, fuzzy=False, skip_unknown_warning=None):
         # the option is taken by name, so that the reader of the retrieved file finds it on this
         # source instead of getting it as an argument it does not know
         super().__init__(skip_unknown_warning=skip_unknown_warning)
         self.fdb = fdb
-        self.path = self._retrieve(request)
+        self.path = self._retrieve(request, fuzzy=fuzzy)
 
-    def _retrieve(self, request):
+    def _retrieve(self, request, fuzzy=False):
         def retrieve(target, request):
-            with open(target, "wb") as o, self.fdb.retrieve(request) as i:
+            with open(target, "wb") as o, self.get_data_handle(self.fdb, request, fuzzy=fuzzy) as i:
                 shutil.copyfileobj(i, o)
 
+        # fuzzy changes what FDB returns for the same request, so it must be part of the cache key
         return self._cache_file(
             retrieve,
             request,
+            hash_extra={"fuzzy": fuzzy},
         )
 
 
 class FDBRetriever:
-    def __init__(self, fdb_kwargs):
+    def __init__(self, fdb_kwargs, fuzzy=False):
         self.fdb_kwargs = fdb_kwargs
+        self.fuzzy = fuzzy
 
     def get(self, request):
         from . import from_source
 
-        return from_source("fdb", request, stream=True, **self.fdb_kwargs).to_fieldlist(read_all=True)
+        return from_source("fdb", request, stream=True, fuzzy=self.fuzzy, **self.fdb_kwargs).to_fieldlist(read_all=True)
 
 
 class FDBRequestMapper(RequestMapper):
@@ -181,9 +199,10 @@ class FDBRequestMapper(RequestMapper):
         "level": int,
     }
 
-    def __init__(self, request, fdb_kwargs=None, **kwargs):
+    def __init__(self, request, fuzzy=False, fdb_kwargs=None, **kwargs):
         super().__init__(request, **kwargs)
         self.fdb_kwargs = fdb_kwargs or {}
+        self.fuzzy = fuzzy
         self.metadata_alias = {
             "stepRange": "step",
             "typeOfLevel": "leveltype",
@@ -191,6 +210,12 @@ class FDBRequestMapper(RequestMapper):
             "dataDate": "date",
             "dataTime": "time",
         }
+
+    def _check_if_complete_request(self, data):
+        if self.fuzzy:
+            return True
+        # If not fuzzy, check if all requested keys are present in the data
+        return set(self.request).intersection(set(data)) == set(self.request) == set(data)
 
     def _build(self):
         r = []
@@ -200,10 +225,14 @@ class FDBRequestMapper(RequestMapper):
         if has_new_api:
             for el in fdb.list(self.request, level=3):
                 data = el.combined_key()
+                if not self._check_if_complete_request(data):
+                    continue
                 r.append(self._convert(data))
         else:
             for el in fdb.list(self.request, True, True):
                 data = el["keys"]
+                if not self._check_if_complete_request(data):
+                    continue
                 r.append(self._convert(data))
 
         return r
