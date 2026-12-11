@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import datetime
 import logging
+import warnings
 from typing import TYPE_CHECKING, Any, Dict, Optional, Tuple
 
 import numpy as np
@@ -273,21 +274,40 @@ def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[Any, Opt
         if cache[key] is not None:
             c.set_hybrid(cache[key])
 
-    level_coords = [c for c in coordinates if isinstance(c, LevelCoordinate) and c.levtype == "ml" and c.is_dim]
+    level_dim_coords = []
+    level_aux_coords = []
+    for c in coordinates:
+        if not isinstance(c, LevelCoordinate):
+            continue
+        if c.is_dim or c.scalar:
+            level_dim_coords.append(c)
+        else:
+            level_aux_coords.append(c)
 
     # the dimension coordinate is the hybrid coordinate
-    for c in level_coords:
-        if _has_formula(c.variable):
+    for c in level_dim_coords:
+        if c.levtype == "ml" and _has_formula(c.variable):
             _attach(c.name, c)
 
     # the hybrid coordinate is an auxiliary coordinate of the dimension coordinate
-    for aux in coordinates:
-        if aux.is_dim or not _has_formula(aux.variable):
+    for aux in level_aux_coords:
+        if not _has_formula(aux.variable):
             continue
 
-        for c in level_coords:
+        # attach the hybrid coordinate to a corresponding dimension or scalar coordinate variable
+        for c in level_dim_coords:
             if c.hybrid is None and c.variable.dims == aux.variable.dims:
                 _attach(aux.name, c)
+                if c.levtype != "ml":
+                    warnings.warn(
+                        f"Metadata of the vertical coordinate {c.name!r} suggest "
+                        f"its type is {c.levtype!r}, however the presence of the auxiliary coordinate {aux.name!r} "
+                        f"enforces the type 'ml'. Check the dataset metadata to silent this warning.",
+                        UserWarning,
+                        stacklevel=2,
+                    )
+                    c.levtype = "ml"
+                    c.kwargs["levtype"] = "ml"
 
 
 class LevelCoordinate(Coordinate):
@@ -324,7 +344,6 @@ class LevelCoordinate(Coordinate):
         super().__init__(variable, levtype=levtype)
         self.levtype = levtype
         self.hybrid = None
-        # kwargs is used when creating a new coordinate (reduced method)
         self.kwargs = {"levtype": levtype}
         if hybrid is not None:
             self.set_hybrid(hybrid)

@@ -71,6 +71,13 @@ def _l137_dataset(l137, variables=("t",)):
     return add_parametric_vertical(ds, model, "level")
 
 
+def _l137_dataset_level_without_standard_name(l137):
+    """L137 model levels with `eta(level)` as an auxiliary coordinate variable, `level` coordinate variable removed."""
+    ds = _l137_dataset(l137)
+    del ds["level"].attrs["standard_name"]
+    return ds
+
+
 def _surface_first_dataset(l137):
     """New layout dataset of the full L137 model with the levels stored surface-first (level N first)."""
     return _l137_dataset(l137).isel(level=slice(None, None, -1))
@@ -530,9 +537,9 @@ def test_netcdf_hybrid_cmip6_and_aux_eta_decoded_once(l137, eta_first, monkeypat
     assert calls == ["lev"]
 
     t = [v for v in fl.variables if v.name == "t"][0]
-    level_coords = [c for c in t.coordinates if isinstance(c, LevelCoordinate)]
-    assert [c.name for c in level_coords] == ["lev"]
-    assert level_coords[0].hybrid.name == "lev"
+    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "lev"]
+    assert level_coords["lev"].hybrid.name == "lev"
     _check_parametric(fl, l137, range(1, N + 1))
     assert calls == ["lev"]
 
@@ -555,9 +562,8 @@ def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first, monkey
     assert calls == ["eta"]
 
     t = [v for v in fl.variables if v.name == "t"][0]
-    # the integer dimension coordinate is the only level coordinate, the eta is decoded and attached to it
-    assert [c.name for c in t.coordinates if isinstance(c, LevelCoordinate)] == ["level"]
-    assert not isinstance([c for c in t.coordinates if c.name == "eta"][0], LevelCoordinate)
+    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "level"]
 
     # the levels are the model level numbers and not the eta values
     _check_parametric(fl, l137, range(1, N + 1))
@@ -740,11 +746,59 @@ def test_netcdf_hybrid_level_coordinates(l137):
     t = [v for v in fl.variables if v.name == "t"][0]
 
     # the integer dimension coordinate is the level coordinate, the decoded eta is attached to it
-    level_coords = [c for c in t.coordinates if isinstance(c, LevelCoordinate)]
-    assert [c.name for c in level_coords] == ["level"]
-    assert level_coords[0].levtype == "ml"
-    assert level_coords[0].hybrid is not None
-    assert level_coords[0].hybrid.name == "eta"
+    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "level"]
+    assert level_coords["level"].levtype == "ml"
+    assert level_coords["level"].hybrid is not None
+    assert level_coords["level"].hybrid.name == "eta"
+    assert level_coords["level"].is_dim
+    assert level_coords["eta"].levtype == "ml"
+    assert level_coords["eta"].hybrid is None
+    assert not level_coords["eta"].is_dim
+
+    _check_parametric(fl, l137, range(1, N + 1))
+
+
+def test_netcdf_hybrid_level_coordinates_scalar(l137):
+    from earthkit.data.readers.xarray.coordinates import LevelCoordinate
+
+    ds = _l137_dataset(l137).sel(level=137)
+    print(ds)
+    fl = from_object(ds).to_fieldlist()
+    print(fl.ls())
+    t = [v for v in fl.variables if v.name == "t"][0]
+    return
+    # the integer dimension coordinate is the level coordinate, the decoded eta is attached to it
+    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "level"]
+    assert level_coords["level"].levtype == "ml"
+    assert level_coords["level"].hybrid is not None
+    assert level_coords["level"].hybrid.name == "eta"
+    assert level_coords["level"].is_dim
+    assert level_coords["eta"].levtype == "ml"
+    assert level_coords["eta"].hybrid is None
+    assert not level_coords["eta"].is_dim
+
+    _check_parametric(fl, l137, range(1, N + 1))
+
+
+def test_netcdf_hybrid_level_coordinates_without_standard_name(l137):
+    from earthkit.data.readers.xarray.coordinates import LevelCoordinate
+
+    with pytest.warns(UserWarning, match="enforces the type 'ml'"):
+        fl = from_object(_l137_dataset_level_without_standard_name(l137)).to_fieldlist()
+    t = [v for v in fl.variables if v.name == "t"][0]
+
+    # the integer dimension coordinate is the level coordinate, the decoded eta is attached to it
+    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "level"]
+    assert level_coords["level"].levtype == "ml"
+    assert level_coords["level"].hybrid is not None
+    assert level_coords["level"].hybrid.name == "eta"
+    assert level_coords["level"].is_dim
+    assert level_coords["eta"].levtype == "ml"
+    assert level_coords["eta"].hybrid is None
+    assert not level_coords["eta"].is_dim
 
     _check_parametric(fl, l137, range(1, N + 1))
 

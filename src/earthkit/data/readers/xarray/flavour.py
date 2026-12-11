@@ -299,7 +299,7 @@ class DefaultCoordinateGuesser(GeoDefaultCoordinateGuesser, CoordinateGuesser):
         #   this dimension, it is decoded and attached to it. It must never be a level coordinate,
         #   so only a dimension coordinate matches here (an auxiliary coordinate has other dims
         #   than its own name).
-        if attributes.standard_name == _HYBRID_STANDARD_NAME and c.dims == (c.name,):
+        if attributes.standard_name == _HYBRID_STANDARD_NAME:
             return LevelCoordinate(c, "ml")
 
         if attributes.standard_name == "model_level_number":
