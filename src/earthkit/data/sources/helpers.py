@@ -476,6 +476,7 @@ def _from_fdb(
     userconfig: Union[dict, str, None] = None,
     user_config: Union[dict, str, None] = None,
     lazy: bool = False,
+    skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
     from earthkit.data.sources.fdb import FDBSource
@@ -488,6 +489,7 @@ def _from_fdb(
         userconfig=userconfig,
         user_config=user_config,
         lazy=lazy,
+        **_given(skip_unknown_warning=skip_unknown_warning),
         **request_kwargs,
     )
     return _to_data(src, "fdb")

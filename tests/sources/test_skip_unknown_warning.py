@@ -22,21 +22,24 @@ the argument "has no effect".
 
 Since 1.4 the option is also taken by every other source that retrieves a file: ``cds``, ``ads``,
 ``ewds``, ``wekeo``, ``wekeo-cds``, ``cmems``, ``ecmwf-open-data``, ``mars``, ``polytope``, ``s3``,
-``zenodo``, ``file-pattern``, ``url-pattern`` and ``memory``. For these the option is never part of
-a request sent to a server or of the keyword arguments given to a client library, and the sources
-that hand the data to another source pass the option on to it. For ``cds``, ``ads`` and ``ewds`` the
-default ``None`` means "automatic": the warning is hidden when every request names a format, and
-``True``/``False`` override that. For all the others ``None`` means "not set" and the warning is
-logged.
+``zenodo``, ``file-pattern``, ``url-pattern``, ``memory`` and ``fdb``. For these the option is never
+part of a request sent to a server or of the keyword arguments given to a client library, and the
+sources that hand the data to another source pass the option on to it. For ``cds``, ``ads`` and
+``ewds`` the default ``None`` means "automatic": the warning is hidden when every request names a
+format, and ``True``/``False`` override that. For all the others ``None`` means "not set" and the
+warning is logged.
 
 All of this is offline: the ``url`` tests use ``file://`` urls, the ``sample`` tests point the
 sample data root at a temporary directory, the ``ecfs`` tests replace the "ecp" command and the
 stream tests replace the url stream transport. The remote sources replace their client, service or
-API, which answers with an archive from the test data instead of downloading. A stream test always
+API, which answers with an archive from the test data instead of downloading, and the ``fdb`` tests
+replace the ``pyfdb`` module itself, which answers with bytes held in memory, giving back the state
+of the production modules when the test ends. A stream test always
 needs a stream with a ``peek()`` method, which is what the readers look at to recognise the data: a
 plain ``io.BytesIO`` has none, so the GRIB stream reader becomes the default and nothing is logged.
 """
 
+import contextlib
 import importlib
 import inspect
 import io
@@ -58,6 +61,7 @@ from earthkit.data.sources.helpers import (
     _from_ecfs,
     _from_ecmwf_open_data,
     _from_ewds,
+    _from_fdb,
     _from_file,
     _from_file_pattern,
     _from_mars,
@@ -448,6 +452,7 @@ NEW_HELPER_FOR_SOURCE = {
     "cmems": _from_cmems,
     "ecmwf-open-data": _from_ecmwf_open_data,
     "ewds": _from_ewds,
+    "fdb": _from_fdb,
     "file-pattern": _from_file_pattern,
     "mars": _from_mars,
     "memory": _from_memory,
@@ -1039,6 +1044,265 @@ def test_memory_option_is_not_left_over_for_the_readers():
             assert OPTION not in str(e), str(e)
 
     assert [w for w in recwarn if issubclass(w.category, UserWarning)] == []
+
+
+# ---------------------------------------------------------------------------------------------
+# The fdb source, which hands the data to pyfdb instead of a service
+# ---------------------------------------------------------------------------------------------
+
+# The module of the fdb source, which the tests below load under a fake pyfdb.
+FDB_MODULE = "earthkit.data.sources.fdb"
+
+# What a module attribute that is not there at all looks like, see fake_pyfdb_module() below.
+_NOT_GIVEN = object()
+
+# A request for the fake pyfdb, which never looks at what it is asked for.
+FDB_REQUEST = {
+    "class": "od",
+    "expver": "0001",
+    "stream": "oper",
+    "date": "20210101",
+    "time": 1200,
+    "domain": "g",
+    "type": "an",
+    "levtype": "sfc",
+    "step": 0,
+    "param": [167, 151],
+}
+
+# The options of the fake pyfdb.FDB(). Giving a configuration is what stops the source from looking
+# at the FDB_HOME environment variable, which an offline machine does not have.
+FDB_CONFIG = {"type": "local"}
+
+# The keyword arguments of from_source() for each of the three paths through the source.
+FDB_PATHS = {
+    "stream": {},
+    "download": {"stream": False},
+    "lazy": {"lazy": True},
+}
+
+
+class FakeListElement:
+    """One element of the answer of ``pyfdb.FDB.list()``, in the form pyfdb >= 5 gives it back."""
+
+    def __init__(self, data):
+        self.data = data
+
+    def combined_key(self):
+        return dict(self.data)
+
+
+class FakeFdb:
+    """Stands in for ``pyfdb.FDB()``, answering from bytes held in memory.
+
+    Everything it is asked for is recorded on the module that created it, so that the tests can
+    look at the request that would have been sent to the database.
+    """
+
+    def __init__(self, owner, **kwargs):
+        self.owner = owner
+        self.owner.fdb_kwargs.append(dict(kwargs))
+
+    def retrieve(self, request):
+        self.owner.requests.append(dict(request))
+        # a peekable stream, which is what the stream readers look at, and a context manager,
+        # which is how the download path copies it into the cache file
+        return io.BufferedReader(io.BytesIO(self.owner.payload))
+
+    def list(self, request, *args, **kwargs):
+        # the metadata lookup of lazy=True; the arguments differ between the pyfdb versions
+        self.owner.requests.append(dict(request))
+        return [FakeListElement(dict(request, param=167))]
+
+
+class FakePyfdb(types.ModuleType):
+    """A ``pyfdb`` module that never touches a database: :class:`FakeFdb` answers from memory."""
+
+    def __init__(self, payload=b""):
+        super().__init__("pyfdb")
+        self.payload = payload
+        self.requests = []
+        self.fdb_kwargs = []
+        # its presence makes the source use the metadata api of pyfdb >= 5
+        self.ListElement = FakeListElement
+
+    def FDB(self, **kwargs):
+        return FakeFdb(self, **kwargs)
+
+
+@contextlib.contextmanager
+def fake_pyfdb_module(payload):
+    """Use a fake ``pyfdb`` in the fdb source for the duration of the block, then clean up.
+
+    :mod:`earthkit.data.sources.fdb` imports pyfdb when it is imported and refuses to load without
+    it, so the fake goes in ``sys.modules`` for the import. The module keeps it as its own
+    ``pyfdb``, and that must not outlive the block: a later test talking to a real FDB would get its
+    data from the fake. So a source module loaded here is taken out of the modules again, with the
+    attribute its package holds for it; one that was already loaded gets back the ``pyfdb`` it had.
+    """
+    saved_pyfdb = sys.modules.get("pyfdb")
+    saved_module = sys.modules.get(FDB_MODULE)
+    saved_attribute = getattr(saved_module, "pyfdb", _NOT_GIVEN)
+
+    fake = FakePyfdb(payload)
+    sys.modules["pyfdb"] = fake
+    try:
+        module = importlib.import_module(FDB_MODULE)
+        if module is saved_module:
+            # the module was imported before this block: only its pyfdb attribute is replaced, and
+            # the one it had is given back below (monkeypatch would record the fake as the original)
+            module.pyfdb = fake
+        yield fake
+    finally:
+        if saved_pyfdb is None:
+            sys.modules.pop("pyfdb", None)
+        else:
+            sys.modules["pyfdb"] = saved_pyfdb
+
+        if saved_module is None:
+            loaded = sys.modules.pop(FDB_MODULE, None)
+            package = sys.modules.get("earthkit.data.sources")
+            if package is not None and getattr(package, "fdb", None) is loaded:
+                del package.fdb
+        elif saved_attribute is _NOT_GIVEN:
+            # the module had no pyfdb of its own, so the one set here goes away again
+            if hasattr(saved_module, "pyfdb"):
+                del saved_module.pyfdb
+        else:
+            saved_module.pyfdb = saved_attribute
+
+
+@pytest.fixture
+def fake_pyfdb():
+    """The fake pyfdb of :func:`fake_pyfdb_module`, answering a retrieval with GRIB data.
+
+    A test that wants data no reader can open sets its ``payload`` to
+    :func:`unknown_bytes` before calling ``from_source()``.
+    """
+    with open(earthkit_examples_file("test.grib"), "rb") as f, fake_pyfdb_module(f.read()) as fake:
+        yield fake
+
+
+def from_fdb(**kwargs):
+    """``from_source("fdb", ...)`` with the request and the configuration of the fake pyfdb."""
+    return from_source("fdb", request=dict(FDB_REQUEST), config=FDB_CONFIG, **kwargs)
+
+
+@pytest.mark.parametrize("path", sorted(FDB_PATHS))
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_fdb_option_is_never_sent_to_pyfdb(path, skip, fake_pyfdb, offline_cache):
+    # the source used to take every option it was not given by name as a request key, so the
+    # option ended up in the request handed to pyfdb
+    ds = from_fdb(**FDB_PATHS[path], **option_kwargs(skip))
+
+    if path == "lazy":
+        # lazy access asks pyfdb for the metadata only when the fields are looked at
+        assert len(ds.to_fieldlist()) == 1
+
+    assert fake_pyfdb.requests, path
+    for request in fake_pyfdb.requests:
+        assert OPTION not in request_keys(request), request
+    for options in fake_pyfdb.fdb_kwargs:
+        assert OPTION not in request_keys(options), options
+
+
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_fdb_stores_the_flag_and_leaves_the_request_alone(skip, fake_pyfdb):
+    from earthkit.data.sources.fdb import FDBSource
+
+    # the flag is stored as a real bool, None meaning "not set", and it never enters the request
+    src = FDBSource(request=dict(FDB_REQUEST), config=FDB_CONFIG, skip_unknown_warning=skip)
+    assert src.skip_unknown_warning is bool(skip)
+    assert OPTION not in src.request
+
+
+@pytest.mark.parametrize("stream", [True, False], ids=["stream", "download"])
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_fdb_forwards_the_option(stream, skip, fake_pyfdb, captured_sources, offline_cache):
+    records = captured_sources(FDB_MODULE, "StreamSource", "FDBFileSource")
+    from_fdb(stream=stream, **option_kwargs(skip))
+
+    assert len(records) == 1, records
+    created, kwargs = records[0]
+    # the stream path hands the data to a stream source, the download path to a file source
+    assert created == ("StreamSource" if stream else "FDBFileSource")
+    # the source always gives its child a real bool, whatever the option was set to
+    assert kwargs[OPTION] is bool(skip)
+
+
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_fdb_stream_warns_as_it_should(skip, fake_pyfdb, offline_cache, caplog):
+    # the stream path reads the bytes pyfdb gives back as a stream, so the warning of the reader
+    # that cannot handle them is the "Unknown stream data type" one
+    fake_pyfdb.payload = unknown_bytes()
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        from_fdb(**option_kwargs(skip))
+
+    assert n_unknown_logs(caplog, UNKNOWN_STREAM) == (0 if skip else 1), [r.getMessage() for r in caplog.records]
+
+
+@pytest.mark.parametrize("skip", [True, False, None], ids=["on", "off", "unset"])
+def test_fdb_download_warns_as_it_should(skip, fake_pyfdb, offline_cache, caplog):
+    # the download path copies the same bytes into a cache file, which a file source then reads:
+    # the warning is the "Unknown file type" one
+    fake_pyfdb.payload = unknown_bytes()
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        from_fdb(stream=False, **option_kwargs(skip))
+
+    assert n_unknown_logs(caplog, UNKNOWN) == (0 if skip else 1), [r.getMessage() for r in caplog.records]
+
+
+def test_the_fake_pyfdb_does_not_outlive_the_block():
+    # The fake is bound to the source module by the import itself, so undoing a monkeypatch of the
+    # attribute is not enough: a test that really talks to an FDB would then answer from the fake.
+    # Everything the block changed is given back when it ends.
+    pyfdb_was = sys.modules.get("pyfdb")
+    module_was = sys.modules.get(FDB_MODULE)
+    attribute_was = getattr(module_was, "pyfdb", _NOT_GIVEN)
+
+    with fake_pyfdb_module(unknown_bytes()) as fake:
+        module = sys.modules[FDB_MODULE]
+        assert module.pyfdb is fake, "the source must use the fake while the block lasts"
+        assert sys.modules["pyfdb"] is fake
+
+    assert sys.modules.get("pyfdb") is pyfdb_was
+    if module_was is None:
+        # the source module was loaded here, so it is gone again, with the attribute of its package
+        assert sys.modules.get(FDB_MODULE) is None
+        assert getattr(sys.modules["earthkit.data.sources"], "fdb", None) is None
+    else:
+        assert sys.modules[FDB_MODULE] is module_was
+        assert getattr(module_was, "pyfdb", _NOT_GIVEN) is attribute_was
+
+
+def test_the_fake_pyfdb_restores_an_already_loaded_module(fake_pyfdb):
+    # The other branch of fake_pyfdb_module(): the source module was imported before the block, so
+    # the block only replaces its pyfdb and must give that one back, which is here the fake of the
+    # fixture. A real FDB test running after this one would find the real pyfdb instead.
+    module = sys.modules[FDB_MODULE]
+    with open(earthkit_examples_file("test.grib"), "rb") as f, fake_pyfdb_module(f.read()) as other:
+        assert sys.modules[FDB_MODULE] is module
+        assert module.pyfdb is other
+        assert other is not fake_pyfdb
+
+    assert module.pyfdb is fake_pyfdb, "the fake of the fixture is back after the block"
+
+
+def test_no_fake_pyfdb_is_left_by_the_tests_above():
+    # Nothing the fdb tests installed may outlive them, so this looks at the state the whole
+    # session has reached: no fake module in the modules, and no fake bound to the source module.
+    fakes = [m for m in list(sys.modules.values()) if isinstance(m, FakePyfdb)]
+    assert fakes == [], fakes
+
+    pyfdb = sys.modules.get("pyfdb")
+    assert not isinstance(pyfdb, FakePyfdb), pyfdb
+
+    module = sys.modules.get(FDB_MODULE)
+    if module is not None:
+        # either the module is not there at all, or it has the pyfdb it was imported with
+        assert not isinstance(module.pyfdb, FakePyfdb), module.pyfdb
 
 
 if __name__ == "__main__":
