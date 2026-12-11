@@ -84,8 +84,14 @@ class WekeoRetriever(FileSource):
     WekeoRetriever
     """
 
-    def __init__(self, dataset, *args, request=None, prompt=True, **kwargs):
+    def __init__(self, dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs):
         super().__init__()
+
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader
+        # available" log warning for files the download contains but no reader
+        # handles. It is a named option so it never ends up in the server
+        # request. When None it is not set and the warning is logged.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
 
         self.prompt = kwargs.pop("prompt", True)
 
@@ -129,6 +135,3 @@ class WekeoRetriever(FileSource):
             (dataset, request),
             extension=EXTENSIONS.get(request.get("format"), ".cache"),
         )
-
-
-source = WekeoRetriever

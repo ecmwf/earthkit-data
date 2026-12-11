@@ -17,8 +17,8 @@ from_source
   Read data from a source.
 
   :param str name: The source (see below)
-  :param tuple *args: Specifies the data location and additional parameters to access the data
-  :param dict **kwargs: Provides **additional functionalities** including caching, filtering, sorting and indexing
+  :param tuple \*args: Specifies the data location and additional parameters to access the data
+  :param dict \*\*kwargs: Provides **additional functionalities** including caching, filtering, sorting and indexing
   :return: a :ref:`data object <data-object>` containing the data read from the source
 
   **earthkit-data** has the following built-in sources:
@@ -53,10 +53,14 @@ from_source
       - retrieve data from the `Copernicus Atmosphere Data Store <https://ads.atmosphere.copernicus.eu/>`_ (ADS)
     * - :ref:`data-sources-cds`
       - retrieve data from the `Copernicus Climate Data Store <https://cds.climate.copernicus.eu/>`_ (CDS)
+    * - :ref:`data-sources-cmems`
+      - retrieve data from the `Copernicus Marine Service <https://marine.copernicus.eu/>`_ (CMEMS)
     * - :ref:`data-sources-ecfs`
       - retrieve data from the ECMWF `ECFS File Storage system <https://confluence.ecmwf.int/display/UDOC/ECFS+user+documentation>`_
     * - :ref:`data-sources-eod`
       - retrieve `ECMWF open data <https://www.ecmwf.int/en/forecasts/datasets/open-data>`_
+    * - :ref:`data-sources-ewds`
+      - retrieve data from the `CEMS Early Warning Data Store <https://ewds.climate.copernicus.eu/>`_ (EWDS)
     * - :ref:`data-sources-fdb`
       - retrieve data from the `Fields DataBase <https://fields-database.readthedocs.io/en/latest/>`_ (FDB)
     * - :ref:`data-sources-gribjump`
@@ -79,6 +83,8 @@ from_source
       - deprecated, use :ref:`data-sources-wekeo-cds` instead
     * - :ref:`data-sources-zarr`
       - load data from a `Zarr <https://zarr.readthedocs.io/en/stable/>`_ store
+    * - :ref:`data-sources-zenodo`
+      - retrieve data from a `Zenodo <https://zenodo.org/>`_ record
 
 ----------------------------------
 
@@ -87,7 +93,7 @@ from_source
 file
 ----
 
-.. py:function:: from_source("file", path, expand_user=True, expand_vars=False, unix_glob=True, recursive_glob=True, filter=None, parts=None,  merger=None)
+.. py:function:: from_source("file", path, expand_user=True, expand_vars=False, unix_glob=True, recursive_glob=True, filter=None, parts=None,  merger=None, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a local file/list of files.
@@ -105,6 +111,8 @@ file
   :param merger: When None, an attempt is made to merge multiple inputs by their classes (using the nearest common class). When False, no merging is attempted (available from *version 1.3*). Otherwise ``merger`` specifies a custom merger (see details :ref:`here <mergers-details>`), which is used in a lazy way when conversion to fieldlst, Xarray or pandas is requested. For further details about the merging process consult the :ref:`mergers` section.
   :type merger: None, False, object, callable, str, or tuple
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Directories and archives are supported. Stream based access is only available for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`. *New in version 0.11.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
 
   The ``path`` can be used in a flexible way:
@@ -156,6 +164,7 @@ file
     - :ref:`/tutorials/bufr/bufr_temp.ipynb`
     - :ref:`/tutorials/netcdf/netcdf.ipynb`
     - :ref:`/tutorials/odb/odb.ipynb`
+    - :ref:`/tutorials/geopoints/geopoints.ipynb`
     - :ref:`/tutorials/sql/sql.ipynb`
     - :ref:`/how-tos/read_file_list.ipynb`
 
@@ -164,22 +173,24 @@ file
 file-pattern
 --------------
 
-.. py:function:: from_source("file-pattern", pattern, *args, hive_partitioning=False, **kwargs)
+.. py:function:: from_source("file-pattern", pattern, *args, hive_partitioning=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Read data from paths specified by a :ref:`pattern <patterns>`.
 
   :param pattern: Input path pattern using ``{}`` brackets to define parameters that can be substituted. See :ref:`patterns <patterns>` for details.
   :type pattern: str
-  :param tuple *args: Specify the values to substitute into the parameters ``pattern``. Each parameter can be a list/tuple or a single value.
+  :param tuple \*args: Specify the values to substitute into the parameters ``pattern``. Each parameter can be a list/tuple or a single value.
   :param hive_partitioning: Control how the ``pattern`` is interpreted. See details below.
   :type hive_partitioning: bool
-  :param dict **kwargs: Other keyword arguments specifying the parameter values
+  :param skip_unknown_warning: If ``True``, the warning stating that a file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the parameter values
 
   The actual behaviour and the type of the returned object depend on ``hive_partitioning``:
 
 hive_partitioning=False
-////////////////////////////
+============================
 
   When ``hive_partitioning`` is ``False``, first, the pattern parameters are substituted with the values specified by the ``*args`` and ``**kwargs``, see :ref:`patterns <patterns>` for details. For this, all the possible values must be specified for each pattern parameter. Next, the paths are constructed by taking the Cartesian product of the substituted values. Finally, the resulting paths are read and :ref:`from_source <data-sources-file-pattern>` returns a single object (for GRIB data it will be a :py:class:`Fieldlist`).
 
@@ -209,12 +220,12 @@ hive_partitioning=False
 
 .. _file-pattern-hive-partitioning:
 
-hive_partioning=True
-/////////////////////////////
+hive_partitioning=True
+==============================
 
     When ``hive_partitioning`` is ``True``, the ``pattern`` defines a Hive partitioning with each pattern parameter interpreted as a metadata key. The returned object is a :py:class:`~earthkit.data.data.hive.HiveFilePatternData` and has a limited scope, we need to call its :py:func:`~earthkit.data.data.hive.HiveFilePatternData.to_fieldlist` method with the filter conditions to extract the data as a fieldlist.
 
-    The extraction to fieldlist is done in two steps. First, a filesystem scan is performed to find all the files matching the filter conditions. For this check only the keys appearing in the hive pattern definition are used and only the file paths are inspected, the files themselves are not opened. The matching files are loaded into a FieldList. Second, if there are other keys in the filter conditions that are not part of the hive pattern definition, then :py:func:`earthkit.earthkit.data.core.fieldlist.FieldList.sel` is called on the FieldList with these keys as filter conditions. This produces the final FieldList.
+    The extraction to fieldlist is done in two steps. First, a filesystem scan is performed to find all the files matching the filter conditions. For this check only the keys appearing in the hive pattern definition are used and only the file paths are inspected, the files themselves are not opened. The matching files are loaded into a FieldList. Second, if there are other keys in the filter conditions that are not part of the hive pattern definition, then :py:meth:`~earthkit.data.core.fieldlist.FieldList.sel` is called on the FieldList with these keys as filter conditions. This produces the final FieldList.
 
     This approach allows for enormous optimisation, since, depending on the pattern, no files need to be opened to extract their metadata. Another advantage is that during the scan entire file system branches can be skipped based simply on inspecting the actual file path.
 
@@ -271,7 +282,7 @@ hive_partioning=True
 url
 -----
 
-.. py:function:: from_source("url", url, *  parts=None, chunk_size=1024 * 1024, verify=True, range_method="auto", http_headers=None, fake_headers=None, auth=None, session=None, update_if_out_of_date=False, force=None, stream=False, filter=None, merger=None, split=False, **kwargs)
+.. py:function:: from_source("url", url, *  parts=None, chunk_size=1024 * 1024, verify=True, range_method="auto", http_headers=None, fake_headers=None, auth=None, session=None, update_if_out_of_date=False, force=None, stream=False, filter=None, merger=None, split=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Download data from the URL(s) specified.
@@ -298,7 +309,9 @@ url
   :param filter: A filter passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param merger: A merger passed to the underlying :ref:`file source <data-sources-file>` that reads the downloaded data.
   :param bool split: If ``True`` and multiple URLs are provided, each URL is downloaded into its own target file instead of merging all the URLs into a single target file. Has no effect when a single URL is given. Cannot be used together with ``stream=True``. Default is ``False``. *New in version 1.3.0*
-  :param dict **kwargs: Other keyword arguments.
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`file source <data-sources-file>`. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments.
 
   .. code-block:: python
 
@@ -340,7 +353,7 @@ url
 url-pattern
 -----------
 
-.. py:function:: from_source("url-pattern", url, sort_urls=False, **kwargs)
+.. py:function:: from_source("url-pattern", url, sort_urls=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Download data from the URL(s) specified by a :ref:`pattern <patterns>`.
@@ -353,7 +366,9 @@ url-pattern
   for the *file* and *url* data sources above.
 
   :param bool sort_urls: Whether to sort the generated URLs before downloading. Defaults to ``False``.
-  :param dict **kwargs: Other keyword arguments passed to the underlying :ref:`url <data-sources-url>` source.
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`url <data-sources-url>` source.
 
   .. code-block:: python
 
@@ -387,7 +402,7 @@ url-pattern
 sample
 ------
 
-.. py:function:: from_source("sample", name_or_path)
+.. py:function:: from_source("sample", name_or_path, *, skip_unknown_warning=None)
   :noindex:
 
   Download example data prepared for earthkit.
@@ -396,6 +411,8 @@ sample
 
   :param name_or_path: Input file name(s) or relative path(s) to the root of the remote storage folder.
   :type name_or_path: str, list, tuple
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   .. code-block:: python
 
@@ -413,7 +430,7 @@ sample
 stream
 --------------
 
-.. py:function:: from_source("stream", stream)
+.. py:function:: from_source("stream", stream, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a stream (or streams).
@@ -422,6 +439,8 @@ stream
 
   :param stream: The stream(s)
   :type stream: stream, list, tuple
+  :param skip_unknown_warning: If ``True``, the warning stating that stream data has an unknown type and no reader is available for it is not logged. Applies to each stream when a list of streams is specified. Streams that cannot be read are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   In the examples below, for simplicity, we create a file stream from a GRIB file. By default :ref:`from_source() <data-sources-stream>` returns an object that can only be used as an iterator.
 
@@ -485,12 +504,15 @@ stream
 memory
 --------------
 
-.. py:function:: from_source("memory", buffer)
+.. py:function:: from_source("memory", buffer, *, skip_unknown_warning=None)
   :noindex:
 
   Read data from a memory buffer.
 
   Currently it only works for a ``buffer`` storing GRIB or BUFR data or a single CoverageJson object. The result can be converted to a FieldList (for GRIB) or FeatureList (for BUFR) storing all the data in memory.
+
+  :param skip_unknown_warning: If ``True``, the warning stating that the data in the buffer has an unknown type and no reader is available for it is not logged. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
   .. code-block:: python
 
@@ -542,7 +564,7 @@ forcings
   :type source_or_dataset: Source, FieldList or None
   :param request: Specify the request
   :type request: dict
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param dict \*\*kwargs: Other keyword arguments specifying the request
 
 
 .. _data-sources-lod:
@@ -576,10 +598,10 @@ multi
   .. note::
     The ``multi`` source is primarily used internally. To concatenate multiple Data objects, use function :ref:`concat <concat>` instead if no custom merger is needed.
 
-  :param tuple *data_or_sources: :ref:`Data <data-object>` objects and/or sources.
+  :param tuple \*data_or_sources: :ref:`Data <data-object>` objects and/or sources.
   :param merger: When None, an attempt is made to merge the items in ``data_or_sources`` by their classes (using the nearest common class). When False, no merging is attempted (available from *version 1.3*). Otherwise ``merger`` specifies a custom merger (see details :ref:`here <mergers-details>`), which is used in a lazy way when conversion to fieldlst, Xarray or pandas is requested. For further details about the merging process consult the :ref:`mergers` section.
   :type merger: None, False, object, callable, str, or tuple
-  :param dict **kwargs: Other keyword arguments
+  :param dict \*\*kwargs: Other keyword arguments
 
 
 .. note::
@@ -591,7 +613,7 @@ multi
 ads
 ---
 
-.. py:function:: from_source("ads", dataset, *args, request=None, **kwargs)
+.. py:function:: from_source("ads", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Atmosphere Data Store`_ (ADS).
@@ -599,15 +621,18 @@ ads
   The retrieval is performed using the cdsapi_ package.
 
   :param str dataset: The name of the ADS dataset
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.adsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.adsapirc`` does not exist.
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
-    .. include:: misc/request_args.rst
+    .. include:: ../misc/request_args.rst
 
 
   The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
@@ -615,9 +640,12 @@ ads
 
   .. note::
 
-    Currently, for accessing ADS earthkit-data requires the credentials for cdsapi_ to be stored in the RC file ``~/.adsapirc``.
+    The credentials used to access ADS are stored in the RC file ``~/.adsapirc``. This file name is an earthkit-data convention used to keep the ADS configuration apart from the one stored in ``~/.cdsapirc``: the default RC file of cdsapi_ can hold only a single service definition (one ``url`` and ``key``). Otherwise ``~/.adsapirc`` has the same content format as ``~/.cdsapirc``. However, cdsapi_ itself does not know this file name, so the ADS source neither reads ``~/.cdsapirc`` nor uses the environment variables of cdsapi_ (``CDSAPI_RC``, ``CDSAPI_URL`` and ``CDSAPI_KEY``).
 
-    When no ``~/.adsapirc`` RC file exists a prompt will appear to specify the credentials for cdsapi_ and write them into ``~/.adsapirc``.
+  .. note::
+
+    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's ADS web page.
+    Retrievals for datasets with an unaccepted licence are rejected.
 
 
   The following example retrieves CAMS global reanalysis GRIB data for 2 parameters:
@@ -651,7 +679,7 @@ ads
 cds
 ---
 
-.. py:function:: from_source("cds", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("cds", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Climate Data Store`_ (CDS).
@@ -659,20 +687,22 @@ cds
   The retrieval is performed using the cdsapi_ package.
 
   :param str dataset: The name of the CDS dataset
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for cdsapi_ and write them into the default RC file ``~/.cdsapirc``. The prompt only appears when:
 
     - no cdsapi_ RC file exists at the default location ``~/.cdsapirc``
     - no cdsapi_ RC file exists at the location specified via the ``CDSAPI_RC`` environment variable
     - no credentials specified via the ``CDSAPI_URL`` and ``CDSAPI_KEY`` environment variables
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
-    .. include:: misc/request_args.rst
+    .. include:: ../misc/request_args.rst
 
   The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
   also contain the earthkit-data specific :ref:`split_on <split_on>` parameter.
@@ -703,12 +733,90 @@ cds
       - :ref:`/tutorials/source/cds.ipynb`
 
 
+.. _data-sources-cmems:
+
+cmems
+-----
+
+.. py:function:: from_source("cmems", dataset, *, request, prompt=True, skip_unknown_warning=None)
+  :noindex:
+
+  Retrieve data from the `Copernicus Marine Service`_ (CMEMS).
+
+  The retrieval is performed using the copernicusmarine_ package. Only dataset subsetting is supported: the requested
+  subset is retrieved as a NetCDF (default) or CSV file and stored in the :ref:`cache <caching>`.
+
+  :param str dataset: The ID of the Copernicus Marine dataset.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. It contains the subsetting options
+          and the ``file_format`` option, which controls the format of the retrieved data (see below).
+  :type request: dict, list/tuple of dicts
+  :param bool prompt: when True (default), ask the user to provide the credentials when they are not available. See
+          the credentials note below.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+
+  The request is passed to the ``subset`` function of the copernicusmarine_ package. The full list of options can be
+  found in the `Copernicus Marine Toolbox documentation`_.
+
+  The format of the retrieved data is selected by the ``file_format`` option of the request. It can be ``"netcdf"``
+  (default) or ``"csv"``. NetCDF data can be loaded into Xarray with ``to_xarray()``, while CSV data can be loaded
+  into Pandas with ``to_pandas()``. It is part of the request, so the same request in a different format is cached
+  separately. Credentials are never stored in the cache.
+
+  The example below retrieves the potential water temperature (``thetao``) for a small area of the IBI
+  (Iberia-Biscay-Ireland) Multiyear reanalysis dataset, containing monthly mean physical variables. The retrieved
+  NetCDF data can be converted to an :py:class:`xarray.Dataset` with ``to_xarray()``:
+
+  .. code-block:: python
+
+      import earthkit.data as ekd
+
+      request = dict(
+          variables=["thetao"],
+          minimum_longitude=-10,
+          maximum_longitude=-9,
+          minimum_latitude=40,
+          maximum_latitude=41,
+          start_datetime="2020-01-01",
+          end_datetime="2020-01-01T23:59:59",
+          minimum_depth=0,
+          maximum_depth=1,
+      )
+
+      d = ekd.from_source("cmems", "cmems_mod_ibi_phy-temp_my_0.027deg_P1M-m", request=request)
+      ds = d.to_xarray()
+
+  The same request in CSV format, using the ``file_format`` option of the request. The retrieved CSV data can be
+  loaded into a :py:class:`pandas.DataFrame` with ``to_pandas()``:
+
+  .. code-block:: python
+
+      d = ekd.from_source(
+          "cmems",
+          "cmems_mod_ibi_phy-temp_my_0.027deg_P1M-m",
+          request=dict(request, file_format="csv"),
+      )
+      df = d.to_pandas()
+
+  Data retrieved from the CMEMS is stored in the :ref:`cache <caching>`.
+
+  .. note::
+
+    Accessing Copernicus Marine data requires a (free) account. The credentials must be available in the ``COPERNICUSMARINE_SERVICE_USERNAME`` and ``COPERNICUSMARINE_SERVICE_PASSWORD`` environment variables or in the default credentials file ``~/.copernicusmarine/.copernicusmarine-credentials``, which can be created with the ``copernicusmarine login`` command. When they cannot be found and ``prompt`` is True (default), the user is asked for the username and password, which are then stored in the default credentials file. With ``prompt=False`` no question is asked and an error is raised. Credentials are never stored in the cache.
+
+  To access data from the CMEMS you will need to register. The process is described `here <https://help.marine.copernicus.eu/en/>`__. For more information, see the `Copernicus Marine Service`_ website.
+
+  Further examples:
+
+      - :ref:`/tutorials/source/cmems.ipynb`
+
+
 .. _data-sources-ecfs:
 
 ecfs
 -------------------
 
-.. py:function:: from_source("ecfs", path, **kwargs)
+.. py:function:: from_source("ecfs", path, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `ECMWF's File Storage system <https://confluence.ecmwf.int/display/UDOC/ECFS+user+documentation>`_.
@@ -717,7 +825,9 @@ ecfs
     This service is only available at ECMWF.
 
   :param str path: The path to read. It must start with ``ec:`` followed by the path to the file to retrieve.
-  :param dict **kwargs: Other keyword arguments passed to the underlying :ref:`file source <data-sources-file>` that reads the retrieved data.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Passed to the underlying :ref:`file source <data-sources-file>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments passed to the underlying :ref:`file source <data-sources-file>` that reads the retrieved data.
 
 
 .. _data-sources-eod:
@@ -725,24 +835,29 @@ ecfs
 ecmwf-open-data
 -------------------
 
-.. py:function:: from_source("ecmwf-open-data", *args, source="ecmwf", model="ifs", request=None,**kwargs)
+.. py:function:: from_source("ecmwf-open-data", *args, source="ecmwf", model="ifs", resol="0p25", request=None, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `ECMWF open data`_ service.
 
   `ECMWF open data`_ is a subset of ECMWF real-time forecast data made available to the public free of charge.  It uses the `ecmwf-opendata <https://github.com/ecmwf/ecmwf-opendata>`_ package.
 
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. As opposed to using ``*args`` or ``**kwargs``, this is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param str source: Either the name of the server to contact or a fully qualified URL. Possible values are "ecmwf" to access ECMWF's servers, or "azure" to access data hosted on Microsoft's Azure. Default is "ecmwf".
   :param str model: Name of the model that produced the data. Use "ifs" for the physics-driven model and "aifs" for the data-driven model. Please note that "aifs" is currently experimental and only produces a small subset of fields. Default is "ifs".
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param str resol: The resolution of the data (e.g. "0p25"). It is passed to the ``ecmwf.opendata.Client``. It can also be specified in the request, in which case the value in the request overrides this value. Default is "0p25". *New in version 1.4.0*
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments. Keyword arguments whose names match the options of the ``ecmwf.opendata.Client`` constructor (e.g. ``maximum_retries``, ``retry_after``, ``use_server_retry_after``, ``verify``, ``beta``) are passed to the client. The ``source``, ``model`` and ``resol`` arguments are not affected by this, they remain separate arguments of ``from_source()``. Any other keyword arguments are still accepted as request keys, but this is discouraged and will be removed in a future version; please use ``request`` instead.
+
+  By default, earthkit-data passes ``preserve_request_order=True`` to the client, unless it is specified explicitly. The full list of client options and their meaning can be found in the `ecmwf-opendata documentation <https://github.com/ecmwf/ecmwf-opendata>`__. Please note that the retry options (``maximum_retries``, ``retry_after`` and ``use_server_retry_after``) require ecmwf-opendata 0.3.34 or later. By default, ecmwf-opendata retries failed requests up to 500 times, waiting 120 seconds between attempts (or the time suggested by the server), which can result in very long waits. These options can be used to change this behaviour.
 
   .. note::
 
-    .. include:: misc/request_args.rst
+    .. include:: ../misc/request_args.rst
 
   Details about the request format can be found `here <https://github.com/ecmwf/ecmwf-opendata>`__.
 
@@ -757,6 +872,19 @@ ecmwf-open-data
           request=dict(param=["2t", "msl"], levtype="sfc", step=[0, 6, 12]),
       )
 
+  The next example uses the same request, but also passes options to the ``ecmwf.opendata.Client`` to limit the number of retries and the waiting time between them:
+
+  .. code-block:: python
+
+      import earthkit.data
+
+      d = earthkit.data.from_source(
+          "ecmwf-open-data",
+          request=dict(param=["2t", "msl"], levtype="sfc", step=[0, 6, 12]),
+          maximum_retries=5,
+          retry_after=10,
+      )
+
 
   The resulting GRIB data files are stored in the :ref:`cache <caching>`.
 
@@ -765,24 +893,87 @@ ecmwf-open-data
       - :ref:`/tutorials/source/ecmwf_open_data.ipynb`
 
 
+.. _data-sources-ewds:
+
+ewds
+----
+
+.. py:function:: from_source("ewds", dataset, *, request, prompt=True, skip_unknown_warning=None)
+  :noindex:
+
+  *New in version 1.4.0*
+
+  Retrieve data from the `CEMS Early Warning Data Store`_ (EWDS).
+
+  The retrieval is performed using the cdsapi_ package.
+
+  :param str dataset: The name of the EWDS dataset
+  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. It may contain the :ref:`split_on <split_on>` key. This argument is required and can only be specified by keyword, i.e. the request cannot be given as positional arguments or as separate keyword arguments.
+  :type request: dict, list/tuple of dicts
+  :param bool prompt: If ``True`` (default), a prompt is offered to specify the credentials for cdsapi_ when the RC file ``~/.ewdsapirc`` does not exist and the answers are written into this file. If ``False``, no prompt is issued and a ``FileNotFoundError`` is raised when ``~/.ewdsapirc`` does not exist.
+  :param skip_unknown_warning: Controls the logging of the warning stating that a retrieved file has an unknown file type and no reader is available for it. ``None`` selects an automatic behaviour: the warning is hidden when every request specifies an output format with the ``format`` or ``data_format`` request key, because such a request can return a zip file containing extra files, e.g. ``provenance.json``, that no reader can handle. These files are still skipped, they just do not generate a warning. The automatic behaviour can be overridden: ``True`` hides the warning in all cases, while ``False`` always logs it. Default is ``None``. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+
+  The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
+  also contain the earthkit-data specific :ref:`split_on <split_on>` parameter. Note that the output format is
+  specified with the ``data_format`` request key instead of ``format``.
+
+  .. note::
+
+    The credentials used to access EWDS are stored in the RC file ``~/.ewdsapirc``. This file name is an earthkit-data convention used to keep the EWDS configuration apart from the one stored in ``~/.cdsapirc``: the default RC file of cdsapi_ can hold only a single service definition (one ``url`` and ``key``). Otherwise ``~/.ewdsapirc`` has the same content format as ``~/.cdsapirc``. However, cdsapi_ itself does not know this file name, so the EWDS source neither reads ``~/.cdsapirc`` nor uses the environment variables of cdsapi_ (``CDSAPI_RC``, ``CDSAPI_URL`` and ``CDSAPI_KEY``).
+
+  .. note::
+
+    Before downloading data from a dataset you have to accept its Terms of Use on the dataset's EWDS web page.
+    Retrievals for datasets with an unaccepted licence are rejected.
+
+  The following example retrieves fire weather index data from the ``cems-fire-seasonal`` dataset in GRIB format:
+
+  .. code-block:: python
+
+      import earthkit.data as ekd
+
+      d = ekd.from_source(
+          "ewds",
+          "cems-fire-seasonal",
+          request=dict(
+              variable="fire_weather_index",
+              release_version="5",
+              year="1991",
+              month="09",
+              day="01",
+              leadtime_hour="12",
+              data_format="grib",
+          ),
+      )
+
+  Data downloaded from the EWDS is stored in the :ref:`cache <caching>`.
+
+  To access data from the EWDS, you will need to register and retrieve an access token. The process is described `here <https://ewds.climate.copernicus.eu/how-to-api>`__.
+
+  Further examples:
+
+      - :ref:`/tutorials/source/ewds.ipynb`
+
+
 .. _data-sources-fdb:
 
 fdb
 ---
 
-.. py:function:: from_source("fdb", *args, config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, **kwargs)
+.. py:function:: from_source("fdb", *args, config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `FDB (Fields DataBase) <https://fields-database.readthedocs.io/en/latest/>`_.
 
   ``FDB`` is a domain-specific object store developed at ECMWF for storing, indexing and retrieving GRIB data. Earthkit-data uses the `pyfdb <https://pyfdb.readthedocs.io/en/latest>`_ package to retrieve data from FDB.
 
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries, but current only one request is supported.
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries, but current only one request is supported. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
   :param dict,str config: The FDB configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 0.11.0*
   :param dict,str user_config: The FDB user configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 1.2.0*
   :param dict,str userconfig: Deprecated alias for ``user_config`` and will be removed in a future release. When both ``user_config`` and ``userconfig`` are provided a ValueError is raised. *Deprecated in version 1.2.0*
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests, but current only one request is supported. *New in version 0.18.0*
+  :param request: Specify the request as a dictionary or a list/tuple of dicts, but current only one request is supported. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
   :param bool lazy: If ``True``, the data is read in a lazy way. This means the following:
@@ -794,11 +985,13 @@ fdb
     - the resulting :py:class:`FieldList` always retrieves one GRIB field as a reference and stores it in memory throughout the lifetime of the :py:class:`FieldList`. This is managed internally.
 
     When ``lazy=True`` the ``stream`` option is ignored. Please note that this is an **experimental** feature. *New in version 0.14.0*
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param skip_unknown_warning: If ``True``, the warning stating that the retrieved data has an unknown type and no reader is available for it is not logged. FDB stores GRIB data, so this warning is rarely seen. It can appear for the stream read when ``stream=True`` or for the file stored in the :ref:`cache <caching>` otherwise. Data that cannot be read is still skipped, it just does not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   .. note::
 
-    .. include:: misc/request_args.rst
+    .. include:: ../misc/request_args.rst
 
   The following example retrieves analysis GRIB data for 3 surface parameters as stream.
   By default we will consume one message at a time and ``ds`` can only be used as an iterator:
@@ -951,14 +1144,14 @@ gribjump
 mars
 --------------
 
-.. py:function:: from_source("mars", *args, request=None, prompt=True, log="default", **kwargs)
+.. py:function:: from_source("mars", *args, request=None, prompt=True, log="default", skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the ECMWF `MARS <https://confluence.ecmwf.int/display/UDOC/MARS+user+documentation>`_ (Meteorological Archival and Retrieval System)  archive.
 
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for `web API`_ and write them into the default RC file ``~/.ecmwfapirc``. The prompt only appears when:
 
@@ -992,9 +1185,11 @@ mars
       - dict specifying the "stdout" or/and the "stderr" kwargs for Pythons's ``subrocess.run()`` method
 
   :type log: str, None, callable, dict
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
-  .. include:: misc/request_args.rst
+  .. include:: ../misc/request_args.rst
 
   The requests can contain GRIB post-processing options such as ``grid`` and ``area`` for regridding and sub-area extraction, respectively. They can
   also contain the earthkit-data specific :ref:`split_on <split_on>` parameter.
@@ -1053,7 +1248,7 @@ opendap
 polytope
 --------
 
-.. py:function:: from_source("polytope", collection, *args, address=None, user_email=None, user_key=None, request=None, stream=True,  **kwargs)
+.. py:function:: from_source("polytope", collection, *args, address=None, user_email=None, user_key=None, request=None, stream=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the the `Polytope web services <https://polytope.readthedocs.io/en/latest/>`_.
@@ -1061,14 +1256,16 @@ polytope
   The retrieval is performed using the polytope-client_ package.
 
   :param str collection: The name of the polytope collection
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or a list/tuple of dictionaries
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
   :param str address: Specify the address of the polytope service
   :param str user_email: Specify the user email credential. Must be used together with ``user_key``. This is an alternative to using the ``POLYTOPE_USER_EMAIL`` environment variable. *New in version 0.7.0*
   :param str user_key: Specify the user key credential. Must be used together with ``user_email``. This is an alternative to using the ``POLYTOPE_USER_KEY`` environment variable. *New in version 0.7.0*
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
-  :param dict **kwargs: Other keyword arguments, these can include options passed to the polytope-client_
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. These files are still skipped, they just do not generate a warning. This also applies when ``stream=True``. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments, these can include options passed to the polytope-client_. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
   The following logic is applied to build the **requests**:
 
@@ -1116,14 +1313,14 @@ polytope
 s3
 ---
 
-.. py:function:: from_source("s3", *args, anon=True, aws_access_key=None, aws_secret_access_key=None, aws_token=None, stream=False)
+.. py:function:: from_source("s3", *args, anon=True, aws_access_key=None, aws_secret_access_key=None, aws_token=None, stream=False, skip_unknown_warning=None)
   :noindex:
 
   *New in version 0.11.0*
 
   Retrieve data from `Amazon S3 <https://aws.amazon.com/s3/>`_ buckets.
 
-  :param tuple *args: Positional arguments specifying the request(s). Each request is represented by a dict. See detailed description below. A sequence of dicts can also be used to specify multiple requests.
+  :param tuple \*args: Positional arguments specifying the request(s). Each request is represented by a dict. See detailed description below. A sequence of dicts can also be used to specify multiple requests.
   :param bool anon: If ``True`` use anonymous access, this will only work for public buckets. If ``False``, use the ``aws_access_key``, ``aws_secret_access_key`` and ``aws_token`` credentials. These can also be specified as part of the request (request values override the kwargs). If no credentials provided use :xref:`botocore` to load the `aws credentials`_ from:
 
     - `environment variables <https://boto3.amazonaws.com/v1/documentation/api/latest/guide/configuration.html#using-environment-variables>`_
@@ -1132,6 +1329,8 @@ s3
   :param str aws_secret_access_key: The AWS secret access key. Can be overridden in a request. Used when ``anon=False``.
   :param str aws_token: The AWS token only used for AWS Security Token Service (AWS STS) temporary credentials. Can be overridden in a request. Used when ``anon=False``.
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
 
 
   A **request** is a dictionary describing a single or multiple objects in a given bucket. It has the following format:
@@ -1259,7 +1458,7 @@ sql
 wekeo
 -----
 
-.. py:function:: from_source("wekeo", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("wekeo", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `WEkEO`_ service.
@@ -1267,18 +1466,20 @@ wekeo
   `WEkEO`_ is the Copernicus DIAS reference service for environmental data and virtual processing environments. The ``wekeo`` source provides access to `WEkEO`_ using the WEkEO grammar. The retrieval is based on the hda_ Python API.
 
   :param str dataset: The name of the WEkEO dataset
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for hda_ and write them into the default RC file ``~/.hdarc``. The prompt only appears when:
 
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
-  .. include:: misc/request_args.rst
+  .. include:: ../misc/request_args.rst
 
   The following example retrieves Normalized Difference Vegetation Index data derived from EO satellite imagery in NetCDF format:
 
@@ -1313,7 +1514,7 @@ wekeo-cds
 
 *Added in version 1.2.0 replacing the deprecated* ``wekeocds`` *source.*
 
-.. py:function:: from_source("wekeo-cds", dataset, *args, request=None, prompt=True, **kwargs)
+.. py:function:: from_source("wekeo-cds", dataset, *args, request=None, prompt=True, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `Copernicus Climate Data Store`_ (CDS) datasets via the `WEkEO`_ service.
@@ -1321,18 +1522,20 @@ wekeo-cds
   `WEkEO`_ is the Copernicus DIAS reference service for environmental data and virtual processing environments. The ``wekeo-cds`` source provides access to `Copernicus Climate Data Store`_ (CDS) datasets served on `WEkEO`_ using the `cdsapi`_ grammar. The retrieval is based on the hda_ Python API.
 
   :param str dataset: The name of the WEkEO dataset
-  :param tuple *args: Positional arguments representing request dictionaries. Each item can be dictionary or
-          a list/tuple of dictionaries
-  :param request: Specify the request as a dictionary. A list/tuple of dicts can be used to specify multiple requests. *New in  version 0.18.0*
+  :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
+          a list/tuple of dictionaries. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
+  :param request: Specify the request as a dictionary or a list/tuple of dicts. This is the recommended way to specify the request. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool prompt: If ``True``, it can offer a prompt to specify the credentials for hda_ and write them into the default RC file ``~/.hdarc``. The prompt only appears when:
 
     - no hda_ RC file exists at the default location ``~/.hdarc``
     - no hda_ RC file exists at the location specified via the ``HDA_RC`` environment variable
     - no credentials specified via the ``HDA_USER`` and ``HDA_PASSWORD`` environment variables
-  :param dict **kwargs: Other keyword arguments specifying the request
+  :param skip_unknown_warning: If ``True``, the warning stating that a retrieved file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
 
-  .. include:: misc/request_args.rst
+  .. include:: ../misc/request_args.rst
 
   The following example retrieves ERA5 surface data for multiple days in GRIB format:
 
@@ -1387,6 +1590,27 @@ zarr
   :param str path: Path or URL to the Zarr store
 
 
+.. _data-sources-zenodo:
+
+zenodo
+--------
+
+.. py:function:: from_source("zenodo", identifier, filter=None, skip_unknown_warning=None, **kwargs)
+  :noindex:
+
+  *New in version 1.4.0*
+
+  `Zenodo <https://zenodo.org/>`_ is an open repository for research data and related information.
+  The ``zenodo`` source provides access to files attached to a Zenodo record via the Zenodo API.
+
+  :param identifier: a record ID, URL or DOI.
+  :type identifier: int, str
+  :param filter: the files to select from the record. Accepts a glob pattern that is matched against the file names in the record, a callable or an explicit list of file names to select. A callable is called with each file name in the record and should return a boolean. By default, all files in the record are selected.
+  :type filter: str, callable, sequence of str, None
+  :param skip_unknown_warning: If ``True``, the warning stating that a downloaded file has an unknown file type and no reader is available for it is not logged. Applies to all the files that cannot be read, including the members of archive formats such as ``.zip``, ``.tar`` or ``.tar.gz``, even when these are nested. These files are still skipped, they just do not generate a warning. Passed to the underlying :ref:`url source <data-sources-url>`. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
+  :type skip_unknown_warning: bool or None
+  :param dict \*\*kwargs: other keyword arguments passed to the :ref:`url <data-sources-url>` source.
+
 
 .. _MARS catalog: https://apps.ecmwf.int/archive-catalogue/
 .. _MARS user documentation: https://confluence.ecmwf.int/display/UDOC/MARS+user+documentation
@@ -1394,7 +1618,11 @@ zarr
 
 .. _Copernicus Climate Data Store: https://cds.climate.copernicus.eu/
 .. _Copernicus Atmosphere Data Store: https://ads.atmosphere.copernicus.eu/
+.. _CEMS Early Warning Data Store: https://ewds.climate.copernicus.eu/
 .. _cdsapi: https://pypi.org/project/cdsapi/
+.. _Copernicus Marine Service: https://marine.copernicus.eu/
+.. _copernicusmarine: https://pypi.org/project/copernicusmarine/
+.. _Copernicus Marine Toolbox documentation: https://copernicusmarine.readthedocs.io/
 .. _CDS_knowledge base: https://confluence.ecmwf.int/pages/viewpage.action?pageId=151530614
 .. _ADS_knowledge base: https://confluence.ecmwf.int/pages/viewpage.action?pageId=151530675
 

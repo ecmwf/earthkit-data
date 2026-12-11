@@ -10,8 +10,7 @@
 import logging
 
 from earthkit.data.readers import memory_reader
-
-from . import Source
+from earthkit.data.sources import Source
 
 LOG = logging.getLogger(__name__)
 
@@ -89,9 +88,12 @@ class MemoryBaseSource(Source):
 
 
 class MemorySource(MemoryBaseSource):
-    def __init__(self, buf, **kwargs):
+    def __init__(self, buf, skip_unknown_warning=None, **kwargs):
         self._buf = buf
         self._reader_ = None
+        # The option is not an argument for the reader: the unknown memory reader reads the
+        # flag off this source and it hides the "Unknown memory data type" log warning.
+        self.skip_unknown_warning = skip_unknown_warning
 
     def mutate(self):
         source = self._reader.mutate_source()
@@ -111,6 +113,3 @@ class MemorySource(MemoryBaseSource):
         from earthkit.data.data.source import SourceData
 
         return SourceData(self)
-
-
-source = MemorySource

@@ -18,11 +18,10 @@ try:
 except ImportError:
     raise ImportError("FDB access requires 'pyfdb' to be installed")
 
+from earthkit.data.sources import Source
 from earthkit.data.sources.file import FileSource
 from earthkit.data.sources.stream import StreamSource
 from earthkit.data.utils.request import RequestBuilder, RequestMapper
-
-from . import Source
 
 LOG = logging.getLogger(__name__)
 
@@ -33,7 +32,16 @@ class FDBSource(Source):
     _has_user_config_option = None
 
     def __init__(
-        self, *args, request=None, stream=True, config=None, userconfig=None, user_config=None, lazy=False, **kwargs
+        self,
+        *args,
+        request=None,
+        stream=True,
+        config=None,
+        userconfig=None,
+        user_config=None,
+        lazy=False,
+        skip_unknown_warning: bool | None = None,
+        **kwargs,
     ):
         super().__init__()
 
@@ -65,6 +73,13 @@ class FDBSource(Source):
                 raise ValueError(f"Invalid argument '{k}' for FDBSource. Removed since 1.0.0.")
 
         self.stream = stream
+
+        # ``skip_unknown_warning`` hides the warning of the readers that cannot handle the data:
+        # "Unknown stream data type" when it is streamed, "Unknown file type" when it is retrieved
+        # into a file. FDB holds GRIB data, so the warning is rarely seen. It is a named option, so
+        # that it never ends up in the request handed to pyfdb, and the default None means the
+        # option was not set and the warning is logged. The child sources built in mutate() get it.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
 
         request_builder = RequestBuilder(self, *args, request=request, **kwargs)
         self.request = request_builder.requests
@@ -117,9 +132,9 @@ class FDBSource(Source):
                 stream = fdb.retrieve(self.request)
                 if hasattr(stream, "open") and callable(stream.open):
                     stream.open()
-                return StreamSource(stream, **self._stream_kwargs)
+                return StreamSource(stream, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
             else:
-                return FDBFileSource(fdb, self.request)
+                return FDBFileSource(fdb, self.request, skip_unknown_warning=self.skip_unknown_warning)
         else:
             mapper = FDBRequestMapper(self.request, fdb_kwargs=self._fdb_kwargs)
             retriever = FDBRetriever(self._fdb_kwargs)
@@ -129,8 +144,10 @@ class FDBSource(Source):
 
 
 class FDBFileSource(FileSource):
-    def __init__(self, fdb, request):
-        super().__init__()
+    def __init__(self, fdb, request, skip_unknown_warning=None):
+        # the option is taken by name, so that the reader of the retrieved file finds it on this
+        # source instead of getting it as an argument it does not know
+        super().__init__(skip_unknown_warning=skip_unknown_warning)
         self.fdb = fdb
         self.path = self._retrieve(request)
 
@@ -199,6 +216,3 @@ class FDBRequestMapper(RequestMapper):
                 data[k] = c(data[k])
 
         return data
-
-
-source = FDBSource

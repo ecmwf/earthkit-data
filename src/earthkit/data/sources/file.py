@@ -15,9 +15,10 @@ import os
 from earthkit.data.core import Encodable
 from earthkit.data.core.caching import CACHE
 from earthkit.data.readers import reader
+from earthkit.data.sources import Source
 from earthkit.data.utils.parts import PathAndParts
 
-from . import Source, _from_source_internal
+from .utils import _mutate_source
 
 LOG = logging.getLogger(__name__)
 
@@ -25,6 +26,19 @@ LOG = logging.getLogger(__name__)
 class FileSourcePathAndParts(PathAndParts):
     compress = False
     sequence = False
+
+
+def _with_skip_unknown_warning(kwargs, skip):
+    """Build the keyword arguments for a child source (:class:`File` or :class:`StreamSource`).
+
+    Both take ``skip_unknown_warning`` as a named argument, so the key must not also be present
+    in ``kwargs``. Sources can carry it there when they forward their own keyword arguments to
+    the children they mutate into (e.g. the members of an archive). Both values are honoured:
+    the flag is on when this source has it on or when it was set in ``kwargs``.
+    """
+    merged = dict(kwargs)
+    merged["skip_unknown_warning"] = bool(skip) or bool(merged.get("skip_unknown_warning", False))
+    return merged
 
 
 # class FileSourceMeta(type(Source), type(os.PathLike)):
@@ -40,10 +54,15 @@ class FileSource(Source, Encodable, os.PathLike):
     _reader_ = None
     content_type = None
 
-    def __init__(self, path=None, filter=None, merger=None, parts=None, stream=False, **kwargs):
+    def __init__(
+        self, path=None, filter=None, merger=None, parts=None, stream=False, skip_unknown_warning=None, **kwargs
+    ):
         Source.__init__(self, **kwargs)
         self.filter = filter
         self.merger = merger
+        # the default None means the option was not set: the unknown-type warning is logged.
+        # Store a real bool, which every reader of the flag and every child source gets.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
         self._path_and_parts = FileSourcePathAndParts.from_paths(path, parts)
         self.stream = stream
         if self._kwargs.get("indexing", False):
@@ -59,21 +78,25 @@ class FileSource(Source, Encodable, os.PathLike):
                 filter=self.filter,
                 merger=self.merger,
                 stream=True,
-                **self._kwargs,
+                **_with_skip_unknown_warning(self._kwargs, self.skip_unknown_warning),
             )
 
         if isinstance(self.path, (list, tuple)):
             if len(self.path) == 1:
                 self.path = self.path[0]
             else:
-                return _from_source_internal(
-                    "multi",
-                    [
-                        _from_source_internal("file", p, parts=part, filter=self.filter, **self._kwargs)
-                        for p, part in zip(self.path, self.parts)
-                    ],
-                    filter=self.filter,
-                    merger=self.merger,
+                from .multi import MultiSource
+
+                kwargs = _with_skip_unknown_warning(self._kwargs, self.skip_unknown_warning)
+                return _mutate_source(
+                    MultiSource(
+                        [
+                            _mutate_source(File(p, parts=part, filter=self.filter, **kwargs))
+                            for p, part in zip(self.path, self.parts)
+                        ],
+                        filter=self.filter,
+                        merger=self.merger,
+                    )
                 )
 
         # Give a chance to directories and zip files
@@ -239,14 +262,18 @@ class StreamFileSource(FileSource):
             if len(self.path) == 1:
                 self.path = self.path[0]
             else:
-                return _from_source_internal(
-                    "multi",
-                    [
-                        _from_source_internal("file", p, parts=part, filter=self.filter, stream=True, **self._kwargs)
-                        for p, part in zip(self.path, self.parts)
-                    ],
-                    filter=self.filter,
-                    merger=self.merger,
+                from .multi import MultiSource
+
+                kwargs = _with_skip_unknown_warning(self._kwargs, self.skip_unknown_warning)
+                return _mutate_source(
+                    MultiSource(
+                        [
+                            _mutate_source(File(p, parts=part, filter=self.filter, stream=True, **kwargs))
+                            for p, part in zip(self.path, self.parts)
+                        ],
+                        filter=self.filter,
+                        merger=self.merger,
+                    )
                 )
 
         # here we must have a file or a directory
@@ -261,7 +288,8 @@ class StreamFileSource(FileSource):
                 # when we reach this stage the source must be a file that can be streamed
                 from .stream import make_stream_source_from_other
 
-                return make_stream_source_from_other([SingleStreamFileSource(source.path, self.parts)], **self._kwargs)
+                kwargs = _with_skip_unknown_warning(self._kwargs, self.skip_unknown_warning)
+                return make_stream_source_from_other([SingleStreamFileSource(source.path, self.parts)], **kwargs)
             else:
                 return source
         return self
@@ -323,6 +351,3 @@ class File(FileSource):
                     path = sorted(matches)
 
         super().__init__(path, filter, merger, stream=stream, parts=parts, **kwargs)
-
-
-source = File

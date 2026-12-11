@@ -22,7 +22,7 @@ dependencies = [
   "cfgrib>=0.9.10.1",
   "dask",
   "deprecation",
-  "earthkit-utils>=1.0.3",
+  "earthkit-utils>=1.1.0,<2",
   "eccodes>=2.48.0",
   "eccodeslib>=2.50.0.32",
   "eckit>=2.5.0.32",
@@ -32,11 +32,13 @@ dependencies = [
   "jsonschema",
   "lru-dict",
   "markdown",
-  "multiurl>=0.3.3",
+  "multiurl>=0.3.10",
   "netcdf4",
   "pandas",
   "pdbufr>=0.13",
+  "pymetkit>=1.22.0.33",
   "pyyaml",
+  "requests",
   "tqdm>=4.63",
   "xarray>=0.19"
 ]
@@ -44,13 +46,14 @@ description = "A format-agnostic Python interface for geospatial data"
 dynamic = ["version"]
 entry-points."xarray.backends".earthkit = "earthkit.data.xr_engine.engine:EarthkitBackendEntrypoint"
 license = "Apache-2.0"
-license-files = ["LICENSE"]
+license-files = ["LICENCE"]
 name = "earthkit-data"
 optional-dependencies.all = [
-  "earthkit-data[cds,covjsonkit,ecmwf-opendata,fdb,geopandas,gribjump,iris,mars,odb,polytope,projection,s3,sql,wekeo]"
+  "earthkit-data[cds,cmems,covjsonkit,ecmwf-opendata,fdb,geopandas,gribjump,iris,mars,odb,polytope,projection,s3,sql,wekeo]"
 ]
-optional-dependencies.cds = ["cdsapi>=0.7.2"]
+optional-dependencies.cds = ["cdsapi>=0.7.7"]
 optional-dependencies.ci = ["numpy"]
+optional-dependencies.cmems = ["copernicusmarine>=2.0"]
 optional-dependencies.covjsonkit = ["covjsonkit>=0.2.2"]
 optional-dependencies.dev = [
   "earthkit-data[all,docs,test,geotiff,iris]"
@@ -75,7 +78,7 @@ optional-dependencies.docs = [
   "tqdm",
   "xarray"
 ]
-optional-dependencies.ecmwf-opendata = ["ecmwf-opendata>=0.3.3"]
+optional-dependencies.ecmwf-opendata = ["ecmwf-opendata>=0.3.34"]
 optional-dependencies.fdb = ["pyfdb>=5.21,<6.0"]
 optional-dependencies.geopandas = ["geopandas"]
 optional-dependencies.geotiff = ["pyproj", "rasterio", "rioxarray"]
@@ -93,11 +96,14 @@ optional-dependencies.test = [
   "nbconvert",
   "nbformat",
   "pyfakefs",
-  "pytest",
+  "pytest<9.2",
   "pytest-cov",
   "pytest-forked",
   "pytest-reraise",
-  "pytest-timeout"
+  "pytest-timeout",
+  "pyproj",
+  "rasterio",
+  "rioxarray"
 ]
 optional-dependencies.wekeo = ["hda>=2.22"]
 optional-dependencies.zarr = ["zarr>=3"]

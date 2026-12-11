@@ -16,7 +16,9 @@ Data sources
     url_stream.ipynb
     ads.ipynb
     cds.ipynb
+    cmems.ipynb
     ecmwf_open_data.ipynb
+    ewds.ipynb
     fdb.ipynb
     mars.ipynb
     netcdf_opendap.ipynb
@@ -27,3 +29,4 @@ Data sources
     data_from_stream.ipynb
     tar_files.ipynb
     wekeo.ipynb
+    zenodo.ipynb
