@@ -1,19 +1,6 @@
 Deprecations
 =============
 
-.. _deprecated-1.4.0:
-
-Version 1.4.0
------------------
-
-.. _deprecated-skip-warning:
-
-The ``skip_warning`` option of the ``file``, ``url``, ``sample``, ``stream`` and ``ecfs`` sources has been replaced by ``skip_unknown_warning``
-+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
-
-The ``skip_warning`` option of the ``file``, ``url``, ``sample``, ``stream`` and ``ecfs`` sources has been replaced by ``skip_unknown_warning``. The new option covers all the cases the old one did. In addition, it also applies to the ``file`` source with ``stream=True`` and to a list of streams. The old option is still available for backward compatibility but is deprecated and will be removed in a future release. Users are encouraged to update their code to avoid using this option. If both options are specified, the warning is silenced whenever either of them is ``True``. See :ref:`here <data-sources-file>` for details on how to use the new option.
-
-
 .. _deprecated-1.1.1:
 
 Version 1.1.1

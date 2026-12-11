@@ -46,8 +46,8 @@ def test_dummy_grib():
 
 def test_invalid_kwargs():
     # A keyword argument no reader takes is kept in the source keyword arguments and the reader
-    # warns that it has no effect. "not_a_reader_option" is such an argument: unlike the
-    # deprecated "skip_warning", which the sources now consume, it reaches the GRIB reader.
+    # warns that it has no effect. "not_a_reader_option" is such an argument, unlike the options
+    # the file source takes by name, such as "skip_unknown_warning", which never reach a reader.
     with pytest.warns(UserWarning):
         from_source("file", earthkit_examples_file("tuv_pl.grib"), not_a_reader_option=True)
 

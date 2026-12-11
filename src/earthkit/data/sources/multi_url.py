@@ -23,7 +23,7 @@ class MultiUrl(MultiSource):
         filter=None,
         merger=None,
         force=None,
-        skip_unknown_warning=False,
+        skip_unknown_warning=None,  # None means the option was not set. It is only forwarded, to the Url children
         lazily=True,
         sort_urls=False,
         **kwargs,

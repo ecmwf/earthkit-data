@@ -55,12 +55,14 @@ class FileSource(Source, Encodable, os.PathLike):
     content_type = None
 
     def __init__(
-        self, path=None, filter=None, merger=None, parts=None, stream=False, skip_unknown_warning=False, **kwargs
+        self, path=None, filter=None, merger=None, parts=None, stream=False, skip_unknown_warning=None, **kwargs
     ):
         Source.__init__(self, **kwargs)
         self.filter = filter
         self.merger = merger
-        self.skip_unknown_warning = skip_unknown_warning
+        # the default None means the option was not set: the unknown-type warning is logged.
+        # Store a real bool, which every reader of the flag and every child source gets.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
         self._path_and_parts = FileSourcePathAndParts.from_paths(path, parts)
         self.stream = stream
         if self._kwargs.get("indexing", False):
