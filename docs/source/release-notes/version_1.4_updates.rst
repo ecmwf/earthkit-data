@@ -38,7 +38,7 @@ New Features
     - :ref:`grib_encoder_mars`
     - :ref:`/tutorials/target/grib_encoder_mars.ipynb`
 
-- Added the ``skip_unknown_warning`` option to the :ref:`data-sources-file`, :ref:`data-sources-url`, :ref:`data-sources-sample`, :ref:`data-sources-stream` and :ref:`data-sources-ecfs` sources. When ``True``, no warning is logged for files or streams having an unknown type and no available reader (including members of archive files); they are still skipped (:pr:`1246`)
+- Added the ``skip_unknown_warning`` option to all the sources that retrieve files (see :ref:`data-sources`). When ``True``, the warning stating that a file or stream has an unknown type and no reader is available for it is not logged, but the data is still skipped. It applies to the members of archive files (``.zip``, ``.tar``, ``.tar.gz``), even when they are nested, and to streams, including the :ref:`data-sources-file` source with ``stream=True``. The default is ``None``, which means that the warning is logged, except for the ``cds``, ``ads`` and ``ewds`` sources, where ``None`` selects an automatic mode: the warning is hidden when every request names the output format via the ``format`` or ``data_format`` request option; ``True`` or ``False`` overrides it (:pr:`1246`, :pr:`1256`)
 
 Changes
 ++++++++++++
@@ -58,22 +58,17 @@ Fixes
 - Fixed GRIB data loading where missing values were not converted to NaN when the message used a packing without a bitmap (e.g. complex packing). The fix needs extra checks on the decoded values, so reading GRIB values can be slightly slower, mainly for packing types other than ``grid_simple`` and ``grid_ccsds`` (:pr:`1234`, :pr:`1253`)
 - ``latlons()`` now returns ``(None, None)``, and ``latitudes()`` and ``longitudes()`` return ``None``, when the coordinates are not available (e.g. for spectral fields) instead of failing (:pr:`1235`). See: :ref:`geography_component`
 - Fixed ``ls()`` replacing missing metadata values with ``NaN`` instead of keeping ``None`` when pandas 3.0 or later is used (:pr:`1222`)
-- Requests of the :ref:`data-sources-cds`, :ref:`data-sources-ads` and :ref:`data-sources-ewds` sources that name the format via the ``format`` or ``data_format`` request option no longer log "Unknown file type, no reader available" warnings for the unreadable files (e.g. ``provenance.json``) inside the returned archives; these files are still skipped (:pr:`1239`)
+- Requests of the :ref:`data-sources-cds`, :ref:`data-sources-ads` and :ref:`data-sources-ewds` sources that name the format via the ``format`` or ``data_format`` request option no longer log "Unknown file type, no reader available" warnings for the unreadable files (e.g. ``provenance.json``) inside the returned archives; these files are still skipped. This is the automatic mode of the ``skip_unknown_warning`` option, which can be overridden by setting it to ``True`` or ``False`` (:pr:`1239`, :pr:`1256`)
 - Fixed the conversion of Mercator projections to Cartopy CRS objects: the ``true_scale_latitude`` key and a single-valued ``standard_parallels`` are now mapped to Cartopy's ``latitude_true_scale``, so ``to_cartopy_crs()`` no longer fails for such projections (:pr:`1247`). See:
 
     - :ref:`/tutorials/misc/projection.ipynb`
-
-Deprecations
-+++++++++++++++++++
-
-- :ref:`deprecated-skip-warning` (:pr:`1246`)
-
 
 Dependencies
 ++++++++++++
 
 - Added new required dependencies: ``pymetkit>=1.22.0.33`` (:pr:`1177`) and ``requests`` (:pr:`933`)
 - Increased the minimum version requirement for the ``multiurl`` dependency to ``0.3.10`` (:pr:`1206`)
+- Increased the version requirement for the ``earthkit-utils`` dependency from ``>=1.0.3`` to ``>=1.1.0,<2`` (:pr:`1259`)
 - Added a new optional dependency for Copernicus Marine support (:pr:`1236`):
 
     .. code-block:: ini
