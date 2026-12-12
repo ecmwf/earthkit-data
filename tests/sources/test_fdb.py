@@ -344,6 +344,39 @@ def test_fdb_userconfig_and_user_config_error():
         )
 
 
+@pytest.mark.skipif(NO_FDB, reason="No access to FDB")
+def test_fdb_stream_opens_one_handle_at_a_time(monkeypatch):
+    from pyfdb.pyfdb_type import DataHandle
+
+    count = {"open": 0, "max": 0, "opened": 0}
+    original_open, original_close = DataHandle.open, DataHandle.close
+
+    def open_(handle):
+        was_open = handle.opened
+        original_open(handle)
+        if not was_open:
+            count["open"] += 1
+            count["opened"] += 1
+            count["max"] = max(count["max"], count["open"])
+
+    def close_(handle):
+        was_open = handle.opened
+        original_close(handle)
+        count["open"] -= was_open
+
+    monkeypatch.setattr(DataHandle, "open", open_)
+    monkeypatch.setattr(DataHandle, "close", close_)
+
+    with _fdb_with_grib_file("test-multistep.grib") as fdb_config:
+        ds = from_source("fdb", request=INCOMPLETE_REQUEST, stream=True, config=fdb_config, fuzzy=True)
+        steps = [f.get("time.step") for f in ds.to_fieldlist()]
+
+    assert len(steps) == 2
+    assert count["opened"] == 2
+    assert count["max"] == 1
+    assert count["open"] == 0
+
+
 if __name__ == "__main__":
     from earthkit.data.utils.testing import main
 
