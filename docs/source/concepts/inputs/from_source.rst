@@ -961,7 +961,7 @@ ewds
 fdb
 ---
 
-.. py:function:: from_source("fdb", *args, config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, skip_unknown_warning=None, **kwargs)
+.. py:function:: from_source("fdb", *args, config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, fuzzy=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `FDB (Fields DataBase) <https://fields-database.readthedocs.io/en/latest/>`_.
@@ -985,6 +985,7 @@ fdb
     - the resulting :py:class:`FieldList` always retrieves one GRIB field as a reference and stores it in memory throughout the lifetime of the :py:class:`FieldList`. This is managed internally.
 
     When ``lazy=True`` the ``stream`` option is ignored. Please note that this is an **experimental** feature. *New in version 0.14.0*
+  :param bool fuzzy: If ``False`` (default), the request must match all the FDB keys, also when ``lazy=True``. If ``True``, partial requests are allowed and all the matching fields are returned. *New in version 1.5.0*
   :param skip_unknown_warning: If ``True``, the warning stating that the retrieved data has an unknown type and no reader is available for it is not logged. FDB stores GRIB data, so this warning is rarely seen. It can appear for the stream read when ``stream=True`` or for the file stored in the :ref:`cache <caching>` otherwise. Data that cannot be read is still skipped, it just does not generate a warning. Default is ``None``. ``None`` means that the warning is logged, ``True`` hides it, while ``False`` logs it. *New in version 1.4.0*
   :type skip_unknown_warning: bool or None
   :param dict \*\*kwargs: Other keyword arguments specifying the request. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.

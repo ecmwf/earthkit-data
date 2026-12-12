@@ -8,10 +8,12 @@
 #
 
 import inspect
+import io
 import logging
 import os
 import shutil
 import warnings
+from collections.abc import Generator
 
 try:
     import pyfdb
@@ -20,21 +22,26 @@ except ImportError:
 
 from earthkit.data.sources import Source
 from earthkit.data.sources.file import FileSource
-from earthkit.data.sources.stream import StreamSource
+from earthkit.data.sources.stream import MultiStreamSource, StreamSource
 from earthkit.data.utils.request import RequestBuilder, RequestMapper
 
 LOG = logging.getLogger(__name__)
 
 
 class _FDBDataHandleResolver:
-    def get_data_handle(self, fdb: "pyfdb.FDB", request, fuzzy) -> "pyfdb.DataHandle":
+    def get_data_handles(self, fdb: "pyfdb.FDB", request, *, fuzzy=False) -> "Generator[pyfdb.DataHandle]":
+        """Yield the data handles FDB holds for the request.
+
+        With ``fuzzy=True`` the request may be incomplete: one handle is yielded for every
+        match of ``fdb.list``. Otherwise a single handle is retrieved for the request.
+        The handles are not opened.
+        """
         if fuzzy:
-            data_handle = next(iter(fdb.list(request))).data_handle
-            if data_handle is None:
-                raise ValueError("FDB list upon request returned no data")
-            return data_handle
+            for element in fdb.list(request):
+                if element.data_handle is not None:
+                    yield element.data_handle
         else:
-            return fdb.retrieve(request)
+            yield fdb.retrieve(request)
 
 
 class FDBSource(Source, _FDBDataHandleResolver):
@@ -142,17 +149,31 @@ class FDBSource(Source, _FDBDataHandleResolver):
         if not self.lazy:
             fdb = pyfdb.FDB(**self._fdb_kwargs)
             if self.stream:
-                stream = self.get_data_handle(fdb, self.request, self.fuzzy)
-                if hasattr(stream, "open") and callable(stream.open):
-                    stream.open()
-                return StreamSource(stream, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
+                sources = []
+                for handle in self.get_data_handles(fdb, self.request, fuzzy=self.fuzzy):
+                    if hasattr(handle, "open") and callable(handle.open):
+                        handle.open()
+                    sources.append(
+                        StreamSource(handle, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
+                    )
+
+                if not sources:
+                    sources.append(
+                        StreamSource(
+                            io.BytesIO(b""), skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs
+                        )
+                    )
+
+                if len(sources) == 1:
+                    return sources[0]
+                return MultiStreamSource(sources, skip_unknown_warning=self.skip_unknown_warning)
             else:
                 return FDBFileSource(
                     fdb, self.request, fuzzy=self.fuzzy, skip_unknown_warning=self.skip_unknown_warning
                 )
         else:
             mapper = FDBRequestMapper(self.request, fuzzy=self.fuzzy, fdb_kwargs=self._fdb_kwargs)
-            retriever = FDBRetriever(self._fdb_kwargs, fuzzy=self.fuzzy)
+            retriever = FDBRetriever(self._fdb_kwargs)
             from earthkit.data.field.grib.virtual import VirtualGribFieldList
 
             return VirtualGribFieldList(mapper, retriever)
@@ -168,10 +189,11 @@ class FDBFileSource(FileSource, _FDBDataHandleResolver):
 
     def _retrieve(self, request, fuzzy=False):
         def retrieve(target, request):
-            with open(target, "wb") as o, self.get_data_handle(self.fdb, request, fuzzy=fuzzy) as i:
-                shutil.copyfileobj(i, o)
+            with open(target, "wb") as o:
+                for handle in self.get_data_handles(self.fdb, request, fuzzy=fuzzy):
+                    with handle:
+                        shutil.copyfileobj(handle, o)
 
-        # fuzzy changes what FDB returns for the same request, so it must be part of the cache key
         return self._cache_file(
             retrieve,
             request,
@@ -180,14 +202,13 @@ class FDBFileSource(FileSource, _FDBDataHandleResolver):
 
 
 class FDBRetriever:
-    def __init__(self, fdb_kwargs, fuzzy=False):
+    def __init__(self, fdb_kwargs):
         self.fdb_kwargs = fdb_kwargs
-        self.fuzzy = fuzzy
 
     def get(self, request):
         from . import from_source
 
-        return from_source("fdb", request, stream=True, fuzzy=self.fuzzy, **self.fdb_kwargs).to_fieldlist(read_all=True)
+        return from_source("fdb", request, stream=True, **self.fdb_kwargs).to_fieldlist(read_all=True)
 
 
 class FDBRequestMapper(RequestMapper):
@@ -215,7 +236,7 @@ class FDBRequestMapper(RequestMapper):
         if self.fuzzy:
             return True
         # If not fuzzy, check if all requested keys are present in the data
-        return set(self.request).intersection(set(data)) == set(self.request) == set(data)
+        return set(self.request) == set(data)
 
     def _build(self):
         r = []
