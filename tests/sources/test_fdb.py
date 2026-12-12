@@ -266,6 +266,39 @@ def test_fdb_lazy_incomplete_request_strict():
 
 
 @pytest.mark.skipif(NO_FDB, reason="No access to FDB")
+@pytest.mark.parametrize("use_env", [False, True], ids=["config", "env"])
+def test_fdb_file_cache_depends_on_fdb(monkeypatch, use_env):
+    # the same request sent to two FDBs must not share a cached file
+    request = dict(INCOMPLETE_REQUEST, domain="g", step=0, param=[167, 151])
+
+    with temp_directory() as tmpdir:
+        cache_config = {"cache-policy": "user", "user-cache-directory": os.path.join(tmpdir, "cache")}
+        monkeypatch.setenv("EARTHKIT_DATA_CACHE_POLICY", cache_config["cache-policy"])
+        monkeypatch.setenv("EARTHKIT_DATA_USER_CACHE_DIRECTORY", cache_config["user-cache-directory"])
+        with config.temporary(cache_config):
+            ds = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist()
+
+            # the first FDB holds 2t and msl, the second one only 2t
+            configs = [make_fdb_config(os.path.join(tmpdir, name)) for name in ("_fdb1", "_fdb2")]
+            _create_fdb_with_grib_data(configs[0], ds[:2])
+            _create_fdb_with_grib_data(configs[1], ds[:1])
+
+            def read(fdb_config):
+                if use_env:
+                    monkeypatch.setenv("FDB5_CONFIG", str(fdb_config))
+                    return from_source("fdb", request, stream=False)
+                return from_source("fdb", request, stream=False, config=fdb_config)
+
+            assert read(configs[0]).to_fieldlist().get("parameter.variable") == ["2t", "msl"]
+            assert read(configs[1]).to_fieldlist().get("parameter.variable") == ["2t"]
+            # the same FDB and request hits the cache
+            path = read(configs[0]).path
+            mtime = os.stat(path).st_mtime_ns
+            assert read(configs[0]).path == path
+            assert os.stat(path).st_mtime_ns == mtime
+
+
+@pytest.mark.skipif(NO_FDB, reason="No access to FDB")
 def test_fdb_userconfig_deprecated_alias():
     with temp_directory() as tmpdir:
         config = make_fdb_config(os.path.join(tmpdir, "_fdb"))
