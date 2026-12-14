@@ -229,6 +229,25 @@ class HybridLevels:
             return None
 
 
+def _silence_hint(c: LevelCoordinate) -> str:
+    """Return how to avoid the warning about a level coordinate that is not of the type 'ml'.
+
+    Only what actually changes the type of ``c`` is suggested. The ``levtype`` attribute is read for
+    the coordinates named ``level`` or ``levelist`` whose type is not given by their other metadata,
+    and a flavour gives all its level coordinates the level type of the flavour. A standard name
+    ``model_level_number`` gives the type 'ml' whatever the other metadata, except for a flavour.
+    """
+    mln = "standard_name='model_level_number' if its values are the model level numbers"
+
+    if c.levtype_source == "attribute":
+        return f"Set the earthkit attribute levtype='ml' on {c.name!r} to silence this warning, or {mln}."
+
+    if c.levtype_source == "flavour":
+        return "Set the 'levtype' of the flavour to 'ml' to silence this warning."
+
+    return f"Correct the metadata that gives {c.name!r} the type {c.levtype!r} to silence this warning, or set {mln}."
+
+
 def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[Any, Optional[HybridLevels]]) -> None:
     """Attach the decoded hybrid levels to the model level dimension coordinates.
 
@@ -300,9 +319,9 @@ def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[Any, Opt
                 _attach(aux.name, c)
                 if c.levtype != "ml":
                     warnings.warn(
-                        f"Metadata of the vertical coordinate {c.name!r} suggest "
-                        f"its type is {c.levtype!r}, however the presence of the auxiliary coordinate {aux.name!r} "
-                        f"enforces the type 'ml'. Check the dataset metadata to silent this warning.",
+                        f"The vertical coordinate {c.name!r} has the type {c.levtype!r}, but the auxiliary "
+                        f"coordinate {aux.name!r} is a hybrid sigma pressure coordinate, so {c.name!r} is treated "
+                        f"as model levels ('ml'). {_silence_hint(c)}",
                         UserWarning,
                         stacklevel=2,
                     )
@@ -323,11 +342,22 @@ class LevelCoordinate(Coordinate):
         The decoded CF hybrid sigma pressure coordinate. Only available for model levels
         with ``formula_terms``, on the level coordinate itself or on an auxiliary ``eta``
         coordinate.
+    levtype_source : str, optional
+        Where the guesser took ``levtype`` from, used to word the warning about a level
+        coordinate that has to be changed to the type 'ml': "metadata" (the name and the CF
+        attributes of the coordinate), "attribute" (the earthkit ``levtype`` attribute of the
+        coordinate) or "flavour" (the ``levtype`` of the flavour).
     """
 
     mars_names = ("level", "levelist")
 
-    def __init__(self, variable: Any, levtype: str, hybrid: Optional[HybridLevels] = None) -> None:
+    def __init__(
+        self,
+        variable: Any,
+        levtype: str,
+        hybrid: Optional[HybridLevels] = None,
+        levtype_source: str = "metadata",
+    ) -> None:
         """Initialize the level coordinate.
 
         Parameters
@@ -338,13 +368,16 @@ class LevelCoordinate(Coordinate):
             The type of level.
         hybrid : HybridLevels, optional
             The decoded CF hybrid sigma pressure coordinate.
+        levtype_source : str, optional
+            Where ``levtype`` comes from: "metadata", "attribute" or "flavour".
         """
         # ``levtype`` is kept in ``kwargs`` by the base class, so that
         # ``reduced()`` passes it back to the constructor
         super().__init__(variable, levtype=levtype)
         self.levtype = levtype
+        self.levtype_source = levtype_source
         self.hybrid = None
-        self.kwargs = {"levtype": levtype}
+        self.kwargs = {"levtype": levtype, "levtype_source": levtype_source}
         if hybrid is not None:
             self.set_hybrid(hybrid)
 

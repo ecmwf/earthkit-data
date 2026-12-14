@@ -320,8 +320,10 @@ class DefaultCoordinateGuesser(GeoDefaultCoordinateGuesser, CoordinateGuesser):
             # uses the MARS vocabulary and check for the "levtype" attribute to determine the
             # level type. If not specified, we default to "pl".
             # TODO: justify that level can be treated in the same way as levelist
+            # this is the only rule where the levtype attribute is read: the source of the type
+            # is told to the level coordinate, as it is needed to word the warning of decode_hybrid_levels()
             levtype = c.attrs.get("levtype", "pl")
-            return LevelCoordinate(c, levtype)
+            return LevelCoordinate(c, levtype, levtype_source="attribute")
 
         if attributes.name == "vertical" and attributes.units == "hPa":
             return LevelCoordinate(c, "pl")
@@ -459,6 +461,7 @@ class FlavourCoordinateGuesser(GeoRulesCoordinateGuesser, CoordinateGuesser):
             return LevelCoordinate(
                 c,
                 self._levtype(c, attributes),
+                levtype_source="flavour",
             )
 
         return None

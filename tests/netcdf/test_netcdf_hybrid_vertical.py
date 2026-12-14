@@ -838,7 +838,7 @@ def test_netcdf_hybrid_level_coordinates_scalar(l137, mode, tmp_path, caplog):
 def test_netcdf_hybrid_level_coordinates_without_standard_name(l137):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
-    with pytest.warns(UserWarning, match="enforces the type 'ml'"):
+    with pytest.warns(UserWarning, match="'level' is treated as model levels"):
         fl = from_object(_l137_dataset_level_without_standard_name(l137)).to_fieldlist()
     t = [v for v in fl.variables if v.name == "t"][0]
 
@@ -854,6 +854,211 @@ def test_netcdf_hybrid_level_coordinates_without_standard_name(l137):
     assert not level_coords["eta"].is_dim
 
     _check_parametric(fl, l137, range(1, N + 1))
+
+
+# half level coefficients of the small complete model (3 levels) of the dataset below
+AUX_A = np.array([100.0, 5000.0, 3000.0, 0.0])
+AUX_B = np.array([0.0, 0.2, 0.6, 1.0])
+
+
+def _aux_eta_level_dataset(level_name="level"):
+    """Dataset with an integer dimension ``level`` without attributes and an auxiliary ``eta(level)``.
+
+    The values of ``level`` (10, 20, 30) are not model level numbers. ``eta`` is the CF hybrid sigma
+    pressure coordinate of the complete 3-level model given by ``AUX_A`` and ``AUX_B``, with ``p0``.
+    The level dimension is called ``level_name``.
+    """
+    ap_bnds = np.stack([AUX_A[:-1], AUX_A[1:]], axis=1)
+    b_bnds = np.stack([AUX_B[:-1], AUX_B[1:]], axis=1)
+    ap = ap_bnds.mean(axis=1)
+    b = b_bnds.mean(axis=1)
+    p0 = 100000.0
+
+    ds = xr.Dataset(
+        {
+            "t": (
+                ("level", "lat", "lon"),
+                np.full((3, 2, 3), 280.0),
+                {"standard_name": "air_temperature", "units": "K"},
+            ),
+            "ps": (("lat", "lon"), np.full((2, 3), p0), {"standard_name": "surface_air_pressure", "units": "Pa"}),
+            "ap": (("level",), ap, {"long_name": "vertical coordinate formula term: ap(k)", "units": "Pa"}),
+            "b": (("level",), b, {"long_name": "vertical coordinate formula term: b(k)", "units": "1"}),
+            "ap_bnds": (("level", "bnds"), ap_bnds, {"units": "Pa"}),
+            "b_bnds": (("level", "bnds"), b_bnds, {"units": "1"}),
+            "p0": ((), p0, {"units": "Pa"}),
+            "eta_bnds": (
+                ("level", "bnds"),
+                ap_bnds / p0 + b_bnds,
+                {"formula_terms": "ap: ap_bnds b: b_bnds ps: ps p0: p0"},
+            ),
+        },
+        coords={
+            "level": ("level", np.array([10, 20, 30], dtype="int32")),  # no attributes at all
+            "eta": (
+                ("level",),
+                ap / p0 + b,
+                {
+                    "standard_name": HYBRID,
+                    "long_name": "hybrid level",
+                    "units": "1",
+                    "positive": "down",
+                    "formula_terms": "ap: ap b: b ps: ps p0: p0",
+                    "bounds": "eta_bnds",
+                },
+            ),
+            "lat": ("lat", [10.0, 0.0], {"standard_name": "latitude", "units": "degrees_north"}),
+            "lon": ("lon", [0.0, 10.0, 20.0], {"standard_name": "longitude", "units": "degrees_east"}),
+        },
+    )
+    for v in ds.variables.values():
+        v.encoding["_FillValue"] = None
+    if level_name != "level":
+        ds = ds.rename({"level": level_name})
+    return ds
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_aux_eta_level_without_attributes(mode, tmp_path):
+    # This is the layout of the PR review issue 1: the integer dimension coordinate `level` has no
+    # attributes and the hybrid coordinate is the auxiliary `eta(level)`. The raw values of `level` are
+    # not model level numbers: they must not become the levels, and `level` must not be taken for a
+    # pressure coordinate.
+    ds = _aux_eta_level_dataset()
+    assert ds["level"].attrs == {}
+    assert ds["level"].values.tolist() == [10, 20, 30]
+    assert ds["eta"].dims == ("level",)
+
+    match = (
+        r"vertical coordinate 'level' has the type 'pl'.*auxiliary coordinate 'eta'.*"
+        r"'level' is treated as model levels \('ml'\)"
+    )
+    with pytest.warns(UserWarning, match=match) as record:
+        fl = _read(ds, mode, tmp_path)
+        t = [f for f in fl if f.get("parameter.variable") == "t"]
+
+    messages = [str(w.message) for w in record if "is treated as model levels" in str(w.message)]
+    assert len(messages) == 1
+
+    # the level type comes from the name of the coordinate, so that the earthkit attribute levtype works
+    assert "Set the earthkit attribute levtype='ml' on 'level' to silence this warning" in messages[0]
+    assert "standard_name='model_level_number' if its values are the model level numbers" in messages[0]
+
+    # the levels are the model level numbers decoded from `eta`, not the values of `level`
+    assert len(t) == 3
+    assert [f.vertical.level() for f in t] == [1, 2, 3]
+    assert all(isinstance(f.vertical.level(), int) for f in t)
+
+    for f in t:
+        assert f.vertical.level_type() == "hybrid"
+        assert isinstance(f.vertical, ParametricVertical)
+        assert f.vertical.number_of_levels() == 3
+        cA, cB = f.vertical.coefficients()
+        np.testing.assert_array_equal(cA, AUX_A)
+        np.testing.assert_array_equal(cB, AUX_B)
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize(
+    "attrs,levels",
+    [
+        ({"levtype": "ml"}, [1, 2, 3]),  # the levels are still decoded from eta
+        ({"standard_name": "model_level_number"}, [10, 20, 30]),  # the values are the model level numbers
+    ],
+)
+def test_netcdf_hybrid_aux_eta_level_warning_hints(mode, attrs, levels, tmp_path):
+    # both ways given in the warning silence it
+    ds = _aux_eta_level_dataset()
+    ds["level"].attrs.update(attrs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        fl = _read(ds, mode, tmp_path)
+        t = [f for f in fl if f.get("parameter.variable") == "t"]
+
+    assert [f.vertical.level() for f in t] == levels
+    assert {f.vertical.level_type() for f in t} == {"hybrid"}
+
+
+def _aux_eta_levels_and_warnings(fl_factory):
+    """Levels of ``t`` and messages of the warning about the level type, of the fieldlist of ``fl_factory``."""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        t = [f for f in fl_factory() if f.get("parameter.variable") == "t"]
+
+    messages = [
+        str(w.message)
+        for w in record
+        if issubclass(w.category, UserWarning) and "is treated as model levels" in str(w.message)
+    ]
+    return [f.vertical.level() for f in t], messages
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize(
+    "name,attrs",
+    [
+        ("level", {"long_name": "pressure", "units": "hPa"}),
+        ("plev", {"standard_name": "air_pressure", "units": "hPa"}),
+    ],
+)
+def test_netcdf_hybrid_aux_eta_level_warning_pressure_metadata(mode, name, attrs, tmp_path):
+    # the pressure metadata give the type 'pl', which comes before the levtype attribute: it cannot be
+    # suggested, the metadata have to be corrected
+    ds = _aux_eta_level_dataset(level_name=name)
+    ds[name].attrs.update(attrs)
+
+    def read(tag):
+        d = tmp_path / tag
+        d.mkdir()
+        return _aux_eta_levels_and_warnings(lambda: _read(ds, mode, d))
+
+    levels, messages = read("metadata")
+    assert levels == [1, 2, 3]
+    assert len(messages) == 1
+    assert f"The vertical coordinate '{name}' has the type 'pl'" in messages[0]
+    assert f"Correct the metadata that gives '{name}' the type 'pl' to silence this warning" in messages[0]
+    assert "standard_name='model_level_number' if its values are the model level numbers" in messages[0]
+    assert "levtype" not in messages[0]
+
+    # the levtype attribute indeed does not change the type
+    ds[name].attrs["levtype"] = "ml"
+    levels, messages = read("levtype")
+    assert levels == [1, 2, 3]
+    assert len(messages) == 1
+
+    # the standard name does, the values of the coordinate are then the model level numbers
+    ds[name].attrs["standard_name"] = "model_level_number"
+    levels, messages = read("standard_name")
+    assert levels == [10, 20, 30]
+    assert messages == []
+
+
+def test_netcdf_hybrid_aux_eta_level_warning_flavour():
+    # with a flavour all the level coordinates have the level type of the flavour: neither the levtype
+    # attribute nor the standard name change it. A rule without constraint on the name matches both `level`
+    # and `eta`
+    def flavour(levtype):
+        return {
+            "rules": {"latitude": {"name": "lat"}, "longitude": {"name": "lon"}, "level": {"name": None}},
+            "levtype": levtype,
+        }
+
+    ds = _aux_eta_level_dataset()
+    ds["level"].attrs.update({"levtype": "ml", "standard_name": "model_level_number"})
+
+    _, messages = _aux_eta_levels_and_warnings(lambda: from_object(ds).to_fieldlist(flavour=flavour("pl")))
+    assert len(messages) == 1
+    assert "The vertical coordinate 'level' has the type 'pl'" in messages[0]
+    assert "Set the 'levtype' of the flavour to 'ml' to silence this warning." in messages[0]
+    assert "model_level_number" not in messages[0]
+    assert "attribute" not in messages[0]
+
+    # the levtype of the flavour does
+    ds = _aux_eta_level_dataset()
+    levels, messages = _aux_eta_levels_and_warnings(lambda: from_object(ds).to_fieldlist(flavour=flavour("ml")))
+    assert levels == [1, 2, 3]
+    assert messages == []
 
 
 def _positive_dataset(l137, positive):
