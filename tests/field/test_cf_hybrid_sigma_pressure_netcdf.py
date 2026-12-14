@@ -18,6 +18,7 @@ import xarray as xr
 import earthkit.data.field.cf  # noqa: F401
 from earthkit.data import from_source
 from earthkit.data.field.cf import AtmosphereHybridSigmaPressureCoordinate, decode_parametric_vertical
+from earthkit.data.field.cf.hybrid_sigma_pressure import _as_levels
 from earthkit.data.utils.testing import earthkit_test_data_file
 
 HYBRID = "atmosphere_hybrid_sigma_pressure_coordinate"
@@ -1331,3 +1332,257 @@ def test_cf_hybrid_vertex_order_tie_keeps_stored_order():
             d = CLS.from_xarray(m.encode(), "eta")
             np.testing.assert_array_equal(d.ap_bnds, ap_bnds)
             np.testing.assert_array_equal(d.b_bnds, b_bnds)
+
+
+# ---------------------------------------------------------------------------
+# scalar coordinate: one level, e.g. after selecting a level with isel()
+# ---------------------------------------------------------------------------
+
+# The object is always 1D: a scalar coordinate is read as one level (arrays of shape (1,), bounds (1, 2)).
+
+
+def _one_level_model(m, k):
+    """Return the model with only the level at array index ``k`` of ``m`` and the same attributes."""
+    bnds = {} if m.ap_bnds is None else {"ap_bnds": m.ap_bnds[[k]], "b_bnds": m.b_bnds[[k]]}
+    levels = None if m.levels is None else m.levels[[k]]
+    return CLS(m.ap[[k]], m.b[[k]], levels=levels, p0=m.p0, ps_name=m.ps_name, positive=m.positive, **bnds)
+
+
+def _assert_one_level(d, with_bounds=True):
+    assert len(d) == 1
+    assert d.ap.shape == (1,)
+    assert d.b.shape == (1,)
+    if with_bounds:
+        assert d.ap_bnds.shape == (1, 2)
+        assert d.b_bnds.shape == (1, 2)
+    else:
+        assert d.ap_bnds is None
+        assert d.b_bnds is None
+
+
+@pytest.mark.parametrize("with_bounds", [True, False])
+@pytest.mark.parametrize("k", [0, 49, 136])
+@pytest.mark.parametrize("to_file", [False, True])
+def test_cf_hybrid_decode_scalar_coordinate(full_model, with_bounds, k, to_file, tmp_path):
+    model = full_model
+    if not with_bounds:
+        model = CLS(full_model.ap, full_model.b, levels=full_model.levels, p0=full_model.p0, ps_name="sp")
+    full = CLS.from_xarray(model.encode(), "eta")
+
+    ds = model.encode().isel(level=k)
+    assert ds["eta"].dims == ()
+    assert ds["level"].dims == ()
+    if with_bounds:
+        assert ds["ap_bnds"].dims == ("bnds",)
+        assert ds["eta_bnds"].dims == ("bnds",)
+
+    if to_file:
+        ds.to_netcdf(tmp_path / "scalar.nc")
+        ds = xr.open_dataset(tmp_path / "scalar.nc")
+        assert ds["eta"].dims == ()
+
+    try:
+        decoded = (CLS.from_xarray(ds, "eta"), decode_parametric_vertical(ds), decode_parametric_vertical(ds, "eta"))
+    finally:
+        if to_file:
+            ds.close()
+
+    expected = _one_level_model(model, k)
+    for d in decoded:
+        _assert_one_level(d, with_bounds)
+        assert d.levels.shape == (1,)
+        np.testing.assert_array_equal(d.levels, [k + 1])
+        _assert_same(expected, d, with_bounds=with_bounds)
+
+        # the values are those of the matching level of the full decode
+        np.testing.assert_array_equal(d.ap, full.ap[[k]])
+        np.testing.assert_array_equal(d.b, full.b[[k]])
+        np.testing.assert_array_equal(d.levels, full.levels[[k]])
+        if with_bounds:
+            np.testing.assert_array_equal(d.ap_bnds, full.ap_bnds[[k]])
+            np.testing.assert_array_equal(d.b_bnds, full.b_bnds[[k]])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("case", _VERTEX_CASES)
+def test_cf_hybrid_decode_scalar_coordinate_vertex_order(l137, case, reverse):
+    # the vertices of the bounds are put in level order for a scalar coordinate as for a 1D one
+    m = _vertex_models(l137)[case]
+    ds = m.encode()
+    if reverse:
+        for name in ("ap_bnds", "b_bnds", "eta_bnds"):
+            ds[name] = ds[name].copy(data=ds[name].values[:, ::-1])
+
+    for k in range(len(m)):
+        d = CLS.from_xarray(ds.isel(level=k), "eta")
+        _assert_one_level(d)
+        _assert_same(_one_level_model(m, k), d)
+
+
+def test_cf_hybrid_decode_scalar_coordinate_without_level_numbers():
+    ds = _cmip6_dataset().isel(lev=1)
+    assert ds["lev"].dims == ()
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+
+    # the coordinate value is not an integer >= 1, there is no model_level_number variable
+    d = CLS.from_xarray(ds, "lev")
+    _assert_one_level(d)
+    assert d.levels is None
+    np.testing.assert_array_equal(d._provisional, [1])
+    np.testing.assert_array_equal(d.ap, ref.ap[[1]])
+    np.testing.assert_array_equal(d.b, ref.b[[1]])
+    np.testing.assert_array_equal(d.ap_bnds, ref.ap_bnds[[1]])
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds[[1]])
+    assert decode_parametric_vertical(ds).levels is None
+
+    # without bounds
+    del ds["lev"].attrs["bounds"]
+    d = CLS.from_xarray(ds, "lev")
+    _assert_one_level(d, with_bounds=False)
+    assert d.levels is None
+    np.testing.assert_array_equal(d._provisional, [1])
+
+
+@pytest.mark.parametrize("value,expected", [(3.0, [3]), (1.0, [1]), (2.5, None), (0.0, None), (-1.0, None)])
+def test_cf_hybrid_decode_scalar_coordinate_levels_from_value(value, expected):
+    ds = _cmip6_dataset().isel(lev=1)
+    ds = ds.assign_coords(lev=((), value, ds["lev"].attrs))
+
+    d = CLS.from_xarray(ds, "lev")
+    _assert_one_level(d)
+    if expected is None:
+        assert d.levels is None
+        np.testing.assert_array_equal(d._provisional, [1])
+    else:
+        assert d.levels.shape == (1,)
+        np.testing.assert_array_equal(d.levels, expected)
+
+
+def test_cf_hybrid_decode_scalar_coordinate_model_level_number():
+    # a scalar model_level_number variable gives the level number, whatever the coordinate value
+    ds = _cmip6_dataset().isel(lev=1)
+    ds = ds.assign_coords(mln=((), 42, {"standard_name": "model_level_number"}))
+    d = CLS.from_xarray(ds, "lev")
+    assert d.levels.shape == (1,)
+    np.testing.assert_array_equal(d.levels, [42])
+
+    # a model_level_number variable of another layout is not the level number of a scalar coordinate
+    ds = _cmip6_dataset().isel(lev=1)
+    ds = ds.assign_coords(mln=("x", [42], {"standard_name": "model_level_number"}))
+    assert CLS.from_xarray(ds, "lev").levels is None
+
+
+def test_cf_hybrid_decode_scalar_coordinate_a_form():
+    # the "a" form with p0 and bounds terms of a transposed layout: 1D of size 2 for a scalar coordinate
+    ds = _cesm_dataset()
+    hyai = np.array([[0.0, 0.01], [0.01, 0.02], [0.02, 0.0]])
+    hybi = np.array([[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
+    ds["hyai"] = (("lev", "nbnd"), hyai)
+    ds["hybi"] = (("nbnd", "lev"), hybi.T)
+    ds["lev_bnds"] = (("lev", "nbnd"), hyai + hybi, {"formula_terms": "a: hyai b: hybi p0: P0 ps: PS"})
+    ds["lev"].attrs["bounds"] = "lev_bnds"
+    ref = CLS.from_xarray(ds, "lev")
+
+    d = CLS.from_xarray(ds.isel(lev=1), "lev")
+    _assert_one_level(d)
+    assert d.p0 == ref.p0
+    np.testing.assert_array_equal(d.ap, ref.ap[[1]])
+    np.testing.assert_array_equal(d.b, ref.b[[1]])
+    np.testing.assert_array_equal(d.ap_bnds, ref.ap_bnds[[1]])
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds[[1]])
+
+    # omitted terms are zero arrays of the normalised shapes
+    ds = ds.isel(lev=1)
+    ds["lev"].attrs["formula_terms"] = "b: hybm ps: PS"
+    ds["lev_bnds"].attrs["formula_terms"] = "b: hybi ps: PS"
+    d = CLS.from_xarray(ds, "lev")
+    np.testing.assert_array_equal(d.ap, np.zeros(1))
+    np.testing.assert_array_equal(d.ap_bnds, np.zeros((1, 2)))
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds[[1]])
+
+
+@pytest.mark.parametrize(
+    "name,dims,shape,match",
+    [
+        # a term variable of a scalar coordinate must be a scalar
+        ("ap", ("x",), (1,), "must be a scalar, got dims"),
+        ("b", ("x",), (2,), "must be a scalar, got dims"),
+        ("b", ("x", "bnds"), (1, 2), "must be a scalar, got dims"),
+        # a bounds term variable must be 1D of size 2
+        ("ap_bnds", (), (), "must be 1D of size 2, got dims"),
+        ("b_bnds", ("x", "bnds"), (1, 2), "must be 1D of size 2, got dims"),
+        ("ap_bnds", ("x",), (3,), r"must have shape \(2,\)"),
+    ],
+)
+def test_cf_hybrid_decode_scalar_coordinate_term_errors(name, dims, shape, match):
+    ds = _cmip6_dataset().isel(lev=1)
+    ds[name] = (dims, np.full(shape, 0.5), ds[name].attrs)
+
+    with pytest.raises(ValueError, match=match):
+        CLS.from_xarray(ds, "lev")
+    with pytest.raises(ValueError, match=match):
+        decode_parametric_vertical(ds, "lev")
+
+
+@pytest.mark.parametrize(
+    "dims,values,match",
+    [
+        ((), 0.5, "must be 1D of size 2, got dims"),
+        (("x", "bnds"), [[0.0, 1.0]], "must be 1D of size 2, got dims"),
+        (("x",), [0.0, 1.0, 2.0], r"must have shape \(2,\)"),
+        (("bnds",), [np.nan, np.nan], "non-finite"),
+    ],
+)
+def test_cf_hybrid_decode_scalar_coordinate_level_bounds_errors(dims, values, match):
+    ds = _cmip6_dataset().isel(lev=1)
+    ds["lev_bnds"] = (dims, np.array(values), ds["lev_bnds"].attrs)
+    with pytest.raises(ValueError, match=match) as e:
+        CLS.from_xarray(ds, "lev")
+    assert "'lev_bnds'" in str(e.value)
+
+
+def test_cf_hybrid_decode_1d_coordinate_layout_errors():
+    # the layout of a 1D coordinate is not relaxed: the terms are 1D with the level dimension, the bounds 2D
+    ds = _cmip6_dataset()
+    ds["ap"] = ((), 1000.0, ds["ap"].attrs)
+    with pytest.raises(ValueError, match="must be 1D with dimension 'lev', got dims"):
+        CLS.from_xarray(ds, "lev")
+
+    ds = _cmip6_dataset()
+    ds["ap_bnds"] = ("bnds", np.zeros(2), ds["ap_bnds"].attrs)
+    with pytest.raises(ValueError, match="must be 2D with dimension 'lev', got dims"):
+        CLS.from_xarray(ds, "lev")
+
+    ds = _cmip6_dataset()
+    ds["lev_bnds"] = ("bnds", np.zeros(2), ds["lev_bnds"].attrs)
+    with pytest.raises(ValueError, match="Level bounds variable 'lev_bnds' must be 2D with dimension 'lev'"):
+        CLS.from_xarray(ds, "lev")
+
+    ds = _cmip6_dataset()
+    ds["lev_bnds"] = (("lev", "three"), np.zeros((3, 3)), ds["lev_bnds"].attrs)
+    with pytest.raises(ValueError, match=r"must have shape \(3, 2\)"):
+        CLS.from_xarray(ds, "lev")
+
+
+def test_cf_hybrid_decode_coordinate_not_1d_or_scalar():
+    ds = _cmip6_dataset()
+    ds["lev2d"] = (("x", "lev"), np.zeros((2, 3)), ds["lev"].attrs)
+    with pytest.raises(ValueError, match="must be 1D or scalar"):
+        CLS.from_xarray(ds, "lev2d")
+    with pytest.raises(ValueError, match="must be 1D or scalar"):
+        decode_parametric_vertical(ds, "lev2d")
+
+
+def test_cf_hybrid_object_is_strictly_1d():
+    # a 0D input is not accepted by the constructor, only by the reading of a dataset
+    with pytest.raises(ValueError, match="1D"):
+        CLS(1000.0, 0.5)
+    with pytest.raises(ValueError, match="1D"):
+        CLS([1000.0], [0.5], levels=1)
+    with pytest.raises(ValueError, match="1D"):
+        CLS.from_half_levels([0.0, 0.0], [0.0, 1.0], levels=1)
+
+    np.testing.assert_array_equal(_as_levels([3, 1, 2]), [3, 1, 2])
+    for bad in (1, np.float64(2.0), [[1, 2]], [[1], [2]]):
+        with pytest.raises(ValueError, match="1D"):
+            _as_levels(bad)

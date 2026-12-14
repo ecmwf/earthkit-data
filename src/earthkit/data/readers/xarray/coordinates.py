@@ -223,7 +223,7 @@ class HybridLevels:
             except ValueError as e:
                 LOG.debug("Hybrid coordinate %s: no half level coefficients: %s", name, e)
 
-            return cls(name, ds[dim_coord].values.tolist(), level_numbers, coefficients)
+            return cls(name, np.atleast_1d(ds[dim_coord].values).tolist(), level_numbers, coefficients)
         except Exception as e:
             LOG.warning("Cannot decode the hybrid level coordinate %s: %s", name, e)
             return None
@@ -261,7 +261,7 @@ def decode_hybrid_levels(ds: xr.Dataset, coordinates: list, cache: Dict[Any, Opt
         from earthkit.data.field.cf.parametric_vertical import get_cf_attribute
 
         return (
-            var.ndim == 1
+            var.ndim <= 1
             and get_cf_attribute(var, "standard_name") == _HYBRID_STANDARD_NAME
             and get_cf_attribute(var, "formula_terms") is not None
         )

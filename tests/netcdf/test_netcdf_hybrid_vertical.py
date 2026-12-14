@@ -12,6 +12,7 @@
 """Tests for the CF hybrid sigma pressure coordinate read by readers.xarray (netCDF and xarray objects)."""
 
 import logging
+import warnings
 
 import numpy as np
 import pytest
@@ -288,6 +289,38 @@ def test_netcdf_hybrid_cmip6_level_numbers_subset(l137, mode, tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize("with_level_number", [False, True])
+def test_netcdf_hybrid_cmip6_scalar(l137, mode, with_level_number, tmp_path, caplog):
+    # a single model level of a CMIP-style dataset: `lev` (and `mln`) are scalar coordinates. The dataset is
+    # stored surface-first, so index 0 is the lowest model level
+    ds = _cmip6_dataset(l137, with_level_number=with_level_number).isel(lev=0)
+    assert ds["lev"].ndim == 0
+    assert ("mln" in ds.coords) == with_level_number
+    lev = ds["lev"].item()
+
+    with caplog.at_level(logging.DEBUG), warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        fl = _read(ds, mode, tmp_path)
+        t = [f for f in fl if f.get("parameter.variable") == "t"]
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    # the model level number if there is one, the coordinate value otherwise; no coefficients
+    assert len(t) == 2
+    for f in t:
+        if with_level_number:
+            assert ds["mln"].item() == N
+            assert f.vertical.level() == N
+            assert isinstance(f.vertical.level(), int)
+        else:
+            assert f.vertical.level() == pytest.approx(lev)
+            assert isinstance(f.vertical.level(), float)
+        assert f.vertical.level_type() == "hybrid"
+        assert type(f.vertical) is Vertical
+        assert f.vertical.coefficients() is None
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
 def test_netcdf_hybrid_cmip6_incomplete_model(l137, mode, tmp_path):
     # a subset of the model without level numbers: the levels are the coordinate values, no coefficients
     ds = _cmip6_dataset(l137, levels=list(range(10, 21)))
@@ -378,9 +411,9 @@ def test_netcdf_hybrid_cmip6_malformed_formula_terms(l137, mode, lev_name, tmp_p
         fl = _read(ds, mode, tmp_path)
         fields = list(fl.sel({"parameter.variable": "t"}))
 
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
-    assert len(warnings) == 1
-    assert "missing" in warnings[0].message
+    records = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
+    assert len(records) == 1
+    assert "missing" in records[0].message
 
     # the coordinate value, no coefficients
     assert len(fields) == 2 * N
@@ -596,9 +629,9 @@ def test_netcdf_hybrid_malformed_formula_terms(l137, mode, tmp_path, caplog):
         fl = _read(ds, mode, tmp_path)
         fields = list(fl.sel({"parameter.variable": "t"}))
 
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
-    assert len(warnings) == 1
-    assert "missing" in warnings[0].message
+    records = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
+    assert len(records) == 1
+    assert "missing" in records[0].message
 
     # the model level numbers, no coefficients
     assert len(fields) == 2 * N
@@ -759,27 +792,47 @@ def test_netcdf_hybrid_level_coordinates(l137):
     _check_parametric(fl, l137, range(1, N + 1))
 
 
-def test_netcdf_hybrid_level_coordinates_scalar(l137):
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_level_coordinates_scalar(l137, mode, tmp_path, caplog):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
+    # a single model level: both the model level number and the decoded eta are scalar coordinates
     ds = _l137_dataset(l137).sel(level=137)
-    print(ds)
-    fl = from_object(ds).to_fieldlist()
-    print(fl.ls())
-    t = [v for v in fl.variables if v.name == "t"][0]
-    return
-    # the integer dimension coordinate is the level coordinate, the decoded eta is attached to it
-    level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
-    assert sorted(level_coords) == ["eta", "level"]
-    assert level_coords["level"].levtype == "ml"
-    assert level_coords["level"].hybrid is not None
-    assert level_coords["level"].hybrid.name == "eta"
-    assert level_coords["level"].is_dim
-    assert level_coords["eta"].levtype == "ml"
-    assert level_coords["eta"].hybrid is None
-    assert not level_coords["eta"].is_dim
+    assert ds["level"].ndim == 0
+    assert ds["eta"].ndim == 0
 
-    _check_parametric(fl, l137, range(1, N + 1))
+    with caplog.at_level(logging.DEBUG), warnings.catch_warnings():
+        warnings.simplefilter("error", UserWarning)
+        fl = _read(ds, mode, tmp_path)
+        fields = list(fl)
+
+    assert not [r for r in caplog.records if r.levelno >= logging.WARNING]
+
+    # the model level number and the level type come from the hybrid coordinate; one level
+    # cannot rebuild the A/B of the whole model
+    t = [f for f in fields if f.get("parameter.variable") == "t"]
+    assert len(t) == 2
+    for f in t:
+        assert f.vertical.level() == 137
+        assert isinstance(f.vertical.level(), int)
+        assert f.vertical.level_type() == "hybrid"
+        assert type(f.vertical) is Vertical
+        assert f.vertical.coefficients() is None
+
+    # the surface pressure is a coordinate, not a field
+    assert fl.unique("parameter.variable") == {"parameter.variable": ("t",)}
+
+    # both scalar coordinates are level coordinates of the variable, the decoded eta is attached to one of them
+    var = [v for v in fl.variables if v.name == "t"][0]
+    level_coords = {c.name: c for c in var.coordinates if isinstance(c, LevelCoordinate)}
+    assert sorted(level_coords) == ["eta", "level"]
+    for c in level_coords.values():
+        assert c.levtype == "ml"
+        assert not c.is_dim
+
+    hybrids = [c.hybrid for c in level_coords.values() if c.hybrid is not None]
+    assert len(hybrids) == 1
+    assert hybrids[0].name == "eta"
 
 
 def test_netcdf_hybrid_level_coordinates_without_standard_name(l137):
@@ -923,9 +976,9 @@ def test_netcdf_hybrid_positive_invalid(l137, mode, tmp_path, caplog):
         fl = _read(ds, mode, tmp_path)
         fields = list(fl)
 
-    warnings = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
-    assert len(warnings) == 1
-    assert "sideways" in warnings[0].message
+    records = [r for r in caplog.records if r.levelno == logging.WARNING and "hybrid level coordinate" in r.message]
+    assert len(records) == 1
+    assert "sideways" in records[0].message
 
     # today's vertical: the coordinate value, no coefficients
     assert len(fields) == N

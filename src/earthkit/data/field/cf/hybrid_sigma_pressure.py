@@ -668,6 +668,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         variables with a dimension of size 2. If the bounds variable has no ``formula_terms`` (or does not exist)
         the object is created without bounds and a warning is logged.
 
+        The coordinate is 1D (``n`` levels) or scalar. A scalar coordinate (e.g. after selecting one level
+        with :meth:`xarray.Dataset.isel`) is read as one level: ``n`` is 1, so the arrays have shape ``(1,)``
+        and the bounds shape ``(1, 2)``, as the object is always 1D. The term variables of a scalar coordinate
+        must then be scalars, and its bounds term variables and level bounds variable 1D of size 2.
+
         The ``positive`` attribute of the coordinate (also looked up in the encoding) gives the
         :attr:`positive` of the object ("down" or "up", case-insensitive); when it is missing "down" is
         used and a debug message is logged. The CF coordinate values increase in the ``positive``
@@ -682,12 +687,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         The level numbers are taken from the variable with ``standard_name="model_level_number"`` on
         the same dimension as the coordinate (the dimension coordinate in the layout written by
-        :meth:`encode`, where ``coord_name`` is the auxiliary coordinate ``eta``). When there is none,
-        they are taken from the
+        :meth:`encode`, where ``coord_name`` is the auxiliary coordinate ``eta``; a scalar variable for a
+        scalar coordinate). When there is none, they are taken from the
         coordinate values if they are all integers >= 1 and unique, otherwise they are unknown
         (:attr:`levels` is None). Unknown levels are numbered provisionally ``1..n`` by ascending
-        coordinate value (whatever the order of the dataset), which :meth:`level_numbers` returns
-        when the completeness evidence holds (see the class).
+        coordinate value (whatever the order of the dataset; ``[1]`` for a scalar coordinate), which
+        :meth:`level_numbers` returns when the completeness evidence holds (see the class).
 
         Parameters
         ----------
@@ -699,11 +704,11 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         Raises
         ------
         ValueError
-            If the coordinate is not found, is not 1D or has no valid ``formula_terms``, a term
+            If the coordinate is not found, is not 1D or scalar or has no valid ``formula_terms``, a term
             variable is missing, has invalid dimensions, shape or units, both ``a`` and ``ap`` are
             specified, the ``ps``/``p0`` terms of the bounds differ from those of the coordinate, the
-            level bounds variable is not a finite numeric array of shape ``(n, 2)`` or the ``positive``
-            attribute is neither "down" nor "up".
+            level bounds variable is not a finite numeric array of shape ``(n, 2)`` (``(2,)`` for a scalar
+            coordinate) or the ``positive`` attribute is neither "down" nor "up".
         """
         from .formula_terms import parse_formula_terms
 
@@ -715,8 +720,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         if formula_terms is None:
             raise ValueError(f"Variable {coord_name!r} has no formula_terms attribute")
 
-        if coord.ndim != 1:
-            raise ValueError(f"Variable {coord_name!r} must be 1D, got dims {coord.dims}")
+        if coord.ndim > 1:
+            raise ValueError(f"Variable {coord_name!r} must be 1D or scalar, got dims {coord.dims}")
 
         positive = get_cf_attribute(coord, "positive")
         if positive is None:
@@ -725,14 +730,15 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         else:
             positive = _as_positive(positive, f"The positive attribute of {coord_name!r}")
 
-        dim = coord.dims[0]
-        n = coord.shape[0]
+        # a scalar coordinate is one level
+        dims = coord.dims
+        n = coord.shape[0] if coord.ndim else 1
 
         terms = parse_formula_terms(formula_terms)
         _check_terms(terms, cls.TERMS, coord_name)
-        ap, b, p0 = _decode_terms(ds, terms, dim, n, False)
+        ap, b, p0 = _decode_terms(ds, terms, dims, n, False)
 
-        levels = _find_levels(ds, coord, dim)
+        levels = _find_levels(ds, coord, dims)
 
         ap_bnds = b_bnds = None
         bnds_name = get_cf_attribute(coord, "bounds")
@@ -759,12 +765,12 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                             raise ValueError(
                                 f"The {what} term is specified for only one of {coord_name!r} and {bnds_name!r}"
                             )
-                    ap_bnds, b_bnds, _ = _decode_terms(ds, bterms, dim, n, True)
+                    ap_bnds, b_bnds, _ = _decode_terms(ds, bterms, dims, n, True)
 
                     # the level bounds variable is only validated, the vertex order is decided per cell
                     # from the pressures at a standard surface pressure (not from the eta values, which
                     # need not be monotonic)
-                    _read_level_bounds(ds, bnds_name, dim, n)
+                    _read_level_bounds(ds, bnds_name, dims, n)
                     p_bnds = ap_bnds + b_bnds * _VERTEX_ORDER_PS
                     if positive == "down":
                         swap = (p_bnds[:, 0] > p_bnds[:, 1])[:, None]
@@ -844,32 +850,63 @@ def _read_values(var, varname, term):
     return values
 
 
-def _read_term(ds, varname, term, dim, n, bounds, pressure):
-    """Read a term variable as an array of shape ``(n,)`` or ``(n, 2)`` (bounds), converted to Pa if a pressure."""
-    var = _get_variable(ds, varname, term)
-    factor = _units_factor(var, varname, term, pressure)
+def _read_on_levels(var, varname, term, what, dims, n, bounds):
+    """Read ``var`` after checking that it has the layout of the level coordinate.
 
-    if bounds:
-        if var.ndim != 2 or dim not in var.dims:
-            raise ValueError(
-                f"Bounds variable {varname!r} of formula term {term!r} must be 2D with dimension {dim!r}, "
-                f"got dims {var.dims}"
-            )
-        if var.dims[0] != dim:
-            var = var.transpose(dim, ...)
-        shape = (n, 2)
+    The layout depends on ``dims``, the dimensions of the level coordinate, ``(dim,)`` or ``()`` (a scalar
+    coordinate, one level, ``n`` is 1):
+
+    - ``(dim,)``: ``var`` has the dimensions ``(dim,)``. A bounds variable is 2D with ``dim`` and a bounds
+      dimension of size 2, in any order.
+    - ``()``: ``var`` is a scalar. A bounds variable is 1D of size 2.
+
+    ``what`` describes ``var`` in the error messages.
+
+    Returns
+    -------
+    numpy.ndarray
+        The values as a float array of shape ``(n,)``, or ``(n, 2)`` for bounds, with the level first.
+
+    Raises
+    ------
+    ValueError
+        If the layout or the shape is invalid or the values are not finite numbers.
+    """
+    if dims:
+        dim = dims[0]
+        valid = (var.ndim == 2 and dim in var.dims) if bounds else (var.dims == dims)
+        expected = f"{2 if bounds else 1}D with dimension {dim!r}"
+        shape = (n, 2) if bounds else (n,)
     else:
-        if var.dims != (dim,):
-            raise ValueError(
-                f"Variable {varname!r} of formula term {term!r} must be 1D with dimension {dim!r}, got dims {var.dims}"
-            )
-        shape = (n,)
+        valid = var.ndim == 1 if bounds else var.ndim == 0
+        expected = "1D of size 2" if bounds else "a scalar"
+        shape = (2,) if bounds else ()
+
+    if not valid:
+        raise ValueError(f"{what} must be {expected}, got dims {var.dims}")
+
+    if dims and bounds and var.dims[0] != dim:
+        var = var.transpose(dim, ...)
 
     values = _read_values(var, varname, term)
     if values.shape != shape:
-        raise ValueError(f"Variable {varname!r} of formula term {term!r} must have shape {shape}, got {values.shape}")
+        raise ValueError(f"{what} must have shape {shape}, got {values.shape}")
 
-    return values * factor
+    # a scalar coordinate is one level
+    return values.reshape((n, 2) if bounds else (n,))
+
+
+def _read_term(ds, varname, term, dims, n, bounds, pressure):
+    """Read a term variable as an array of shape ``(n,)`` or ``(n, 2)`` (bounds), converted to Pa if a pressure.
+
+    The layout of the variable is checked against the dimensions ``dims`` of the level coordinate, see
+    :func:`_read_on_levels`.
+    """
+    var = _get_variable(ds, varname, term)
+    factor = _units_factor(var, varname, term, pressure)
+
+    what = f"{'Bounds variable' if bounds else 'Variable'} {varname!r} of formula term {term!r}"
+    return _read_on_levels(var, varname, term, what, dims, n, bounds) * factor
 
 
 def _read_p0(ds, varname):
@@ -883,16 +920,20 @@ def _read_p0(ds, varname):
     return value
 
 
-def _decode_terms(ds, terms, dim, n, bounds):
-    """Return ``(ap, b, p0)`` from the formula terms. ``p0`` is None when there is no ``p0`` term."""
+def _decode_terms(ds, terms, dims, n, bounds):
+    """Return ``(ap, b, p0)`` from the formula terms. ``p0`` is None when there is no ``p0`` term.
+
+    ``ap`` and ``b`` have shape ``(n,)``, or ``(n, 2)`` for the bounds, also when the level coordinate is
+    scalar (``dims == ()``, ``n`` is 1). The omitted terms are zero.
+    """
     shape = (n, 2) if bounds else (n,)
 
     p0 = _read_p0(ds, terms["p0"]) if "p0" in terms else None
 
     if "ap" in terms:
-        ap = _read_term(ds, terms["ap"], "ap", dim, n, bounds, True)
+        ap = _read_term(ds, terms["ap"], "ap", dims, n, bounds, True)
     elif "a" in terms:
-        a = _read_term(ds, terms["a"], "a", dim, n, bounds, False)
+        a = _read_term(ds, terms["a"], "a", dims, n, bounds, False)
         if p0 is None:
             LOG.warning("Formula term 'a' used without 'p0': ap is taken as zero")
             ap = np.zeros(shape)
@@ -902,31 +943,30 @@ def _decode_terms(ds, terms, dim, n, bounds):
         ap = np.zeros(shape)
 
     if "b" in terms:
-        b = _read_term(ds, terms["b"], "b", dim, n, bounds, False)
+        b = _read_term(ds, terms["b"], "b", dims, n, bounds, False)
     else:
         b = np.zeros(shape)
 
     return ap, b, p0
 
 
-def _read_level_bounds(ds, varname, dim, n):
-    """Read the level bounds variable as an array of shape ``(n, 2)`` (``dim`` first)."""
-    var = _get_variable(ds, varname, "bounds")
-    if var.ndim != 2 or dim not in var.dims:
-        raise ValueError(f"Level bounds variable {varname!r} must be 2D with dimension {dim!r}, got dims {var.dims}")
-    if var.dims[0] != dim:
-        var = var.transpose(dim, ...)
+def _read_level_bounds(ds, varname, dims, n):
+    """Read the level bounds variable as an array of shape ``(n, 2)`` (the level first).
 
-    values = _read_values(var, varname, "bounds")
-    if values.shape != (n, 2):
-        raise ValueError(f"Level bounds variable {varname!r} must have shape {(n, 2)}, got {values.shape}")
-    return values
+    The layout of the variable is checked against the dimensions ``dims`` of the level coordinate, see
+    :func:`_read_on_levels`.
+    """
+    var = _get_variable(ds, varname, "bounds")
+    return _read_on_levels(var, varname, "bounds", f"Level bounds variable {varname!r}", dims, n, True)
 
 
 def _provisional_numbering(coord):
-    """Return the ranks ``1..n`` of the coordinate values (ascending), or None if they are not usable."""
+    """Return the ranks ``1..n`` of the coordinate values (ascending), or None if they are not usable.
+
+    A scalar coordinate is one level, the ranks are ``[1]``.
+    """
     try:
-        values = np.asarray(coord.values, dtype=np.float64)
+        values = np.asarray(coord.values, dtype=np.float64).reshape(-1)
     except (TypeError, ValueError):
         return None
 
@@ -939,14 +979,20 @@ def _provisional_numbering(coord):
     return ranks
 
 
-def _find_levels(ds, coord, dim):
-    # explicit level number coordinate on the same dimension
+def _find_levels(ds, coord, dims):
+    """Return the level numbers as an array of shape ``(n,)``, or None if they are unknown.
+
+    They are the values of the variable with ``standard_name="model_level_number"`` and the dimensions ``dims``
+    of the level coordinate (a scalar variable for a scalar coordinate), else the values of the coordinate when
+    they are all integers >= 1.
+    """
     for name, var in ds.variables.items():
-        if var.attrs.get("standard_name") == "model_level_number" and var.dims == (dim,):
-            return _as_levels(_read_values(var, name, "model_level_number"), name)
+        if var.attrs.get("standard_name") == "model_level_number" and var.dims == dims:
+            # a scalar coordinate is one level
+            return _as_levels(_read_values(var, name, "model_level_number").reshape(-1), name)
 
     try:
-        values = np.asarray(coord.values, dtype=np.float64)
+        values = np.asarray(coord.values, dtype=np.float64).reshape(-1)
         if np.all(np.isfinite(values)) and np.all(values == np.round(values)) and np.all(values >= 1):
             return _as_levels(values)
     except (TypeError, ValueError):
