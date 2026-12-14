@@ -481,7 +481,11 @@ The following rules apply to both:
   ``b = 0``, with any pressure ``ap >= 0``. The top does not have to be at zero pressure, because it is not in every
   model (e.g. ``ap`` is 50 Pa at the top of the CMIP model CanESM5). A chain of levels whose top half level
   has ``b > 0`` (for example the last two levels of a 137 level model) is treated as a subset of the model and gets no
-  coefficients and no level numbers.
+  coefficients and no level numbers. However, when the level numbers are not known, the lowest levels of a model whose
+  upper half levels have ``b = 0`` (e.g. the levels 30 to 137 of ERA5 L137) cannot be told apart from a whole model: they
+  are numbered 1..N, which is wrong. A ``UserWarning`` is issued when the top half level of such a numbering is at a
+  pressure above 1000 Pa (10 hPa), too low in the atmosphere for a model top. A ``model_level_number`` coordinate on
+  the level dimension gives the real level numbers and avoids the problem.
 - The surface pressure (the ``ps`` term of ``formula_terms``) is not read, only its name is kept. In CMIP datasets the
   surface pressure ``ps`` is a data variable, so it is read as a field with an unknown level type.
 - Model levels without ``formula_terms`` (e.g. cfgrib output) are read as

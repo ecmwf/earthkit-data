@@ -239,6 +239,10 @@ The surface pressure follows the same rule (e.g. ``ps_1``), see below.
     The A/B coefficients are taken from the first field of each variable on the vertical dimension. A change of A/B
     within a single variable is not detected.
 
+The following notebook demonstrates the hybrid levels with a few typical use cases:
+
+- :ref:`/tutorials/xr_engine/xarray_engine_hybrid_levels.ipynb`
+
 
 .. _xr_hybrid_level_ps:
 

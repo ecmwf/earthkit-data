@@ -489,6 +489,68 @@ def test_cf_hybrid_unknown_levels_suffix_taken_for_the_whole_model(l137):
         unknown.half_level_coefficients()
 
 
+def test_cf_hybrid_provisional_top(l137):
+    A, B = l137
+
+    # the whole model
+    assert _unknown_levels(CLS.from_half_levels(A, B)).provisional_top() == (0.0, 0.0)
+
+    # a model whose top is not at zero pressure
+    A_top = np.array([50.0, 2000.0, 1000.0, 0.0])
+    assert _unknown_levels(CLS.from_half_levels(A_top, B3)).provisional_top() == (50.0, 0.0)
+
+    # the lowest levels of a model whose upper half levels have b=0 are taken for the whole model: the top is
+    # then the half level above the first level
+    for first in (30, 54):
+        unknown = _unknown_levels(CLS.from_half_levels(A, B, levels=list(range(first, 138))))
+        assert unknown.provisional_top() == (A[first - 1], 0.0)
+    assert A[29] > 1000.0
+
+
+def test_cf_hybrid_provisional_top_from_xarray(l137):
+    # the levels are numbered by ascending coordinate value whatever the order of the dataset: the top is the
+    # half level of the first level, not the first one of the dataset
+    A, B = l137
+    ds = CLS.from_half_levels(A, B, levels=list(range(30, 138))).encode().drop_vars("level")
+    assert "level" not in ds.coords
+
+    for d in (ds, ds.isel(level=slice(None, None, -1))):
+        c = CLS.from_xarray(d, "eta")
+        assert c.levels is None
+        np.testing.assert_array_equal(c.level_numbers(), np.arange(1, 109) if d is ds else np.arange(108, 0, -1))
+        assert c.provisional_top() == (A[29], 0.0)
+
+
+def test_cf_hybrid_provisional_top_none(l137):
+    A, B = l137
+
+    # known levels, even those that are the whole model
+    assert CLS.from_half_levels(A, B).provisional_top() is None
+    assert CLS.from_half_levels(A, B, levels=list(range(30, 138))).provisional_top() is None
+
+    # the evidence for the provisional numbering does not hold: there is no numbering
+    for levels in ([136, 137], list(range(55, 138)), list(range(1, 51)), list(range(50, 100)), [1, 50, 137]):
+        unknown = _unknown_levels(CLS.from_half_levels(A, B, levels=levels))
+        assert unknown.level_numbers() is None
+        assert unknown.provisional_top() is None
+
+    # no bounds
+    assert CLS([1.0, 2.0], [0.0, 0.5]).provisional_top() is None
+
+
+def test_cf_hybrid_provisional_top_positive_up():
+    # positive up: level 1 is at the surface and the half levels are ordered from the surface to the model top
+    A = np.array([50.0, 2000.0, 1000.0, 0.0])
+    unknown = _unknown_levels(CLS.from_half_levels(A[::-1], B3[::-1], positive="up"))
+    np.testing.assert_array_equal(unknown.level_numbers(), [1, 2, 3])
+    assert unknown.provisional_top() == (50.0, 0.0)
+
+    # the model top must have b=0, at the other end than for "down"
+    unknown = _unknown_levels(CLS.from_half_levels(A, B3, positive="up"))
+    assert unknown.level_numbers() is None
+    assert unknown.provisional_top() is None
+
+
 @pytest.mark.parametrize(
     "A,B",
     [

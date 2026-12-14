@@ -364,22 +364,136 @@ def test_netcdf_hybrid_cmip6_non_zero_top(l137, mode, tmp_path):
     assert set(fl.unique("parameter.variable")["parameter.variable"]) == {"ps", "t"}
 
 
-@pytest.mark.parametrize("mode", ["nc", "xr"])
-def test_netcdf_hybrid_cmip6_suffix_taken_for_whole_model(l137, mode, tmp_path):
-    # Accepted risk: without level numbers the lowest levels of a model whose upper half levels have b=0
-    # (b is 0 on the half levels 0..53 of L137) are numbered as if they were the whole model
-    A, B = l137
-    ds = _cmip6_dataset(l137, levels=list(range(30, N + 1)))
+# start of the warning about the numbering of levels whose numbers are not in the data (CMIP style dataset)
+TOP_WARNING = "The model level numbers of 'lev' are not in the data"
 
-    fl = _read(ds, mode, tmp_path)
+
+def _read_top_warnings(ds, mode, tmp_path):
+    """Read ``ds``, use the fields and return the fieldlist and the messages of the warning about the model top."""
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        fl = _read(ds, mode, tmp_path)
+        list(fl.sel({"parameter.variable": "t"}))
+
+    messages = [str(w.message) for w in record if issubclass(w.category, UserWarning)]
+    return fl, [m for m in messages if m.startswith("The model level numbers of ")]
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize(
+    "first,top,warns",
+    [
+        (29, 926, False),  # the top half level is below the 1000 Pa limit of a model top: not suspicious
+        (30, 1037, True),
+        (54, 6912, True),  # the last suffix with b=0 at the top half level
+    ],
+)
+def test_netcdf_hybrid_cmip6_suffix_taken_for_whole_model(l137, mode, first, top, warns, tmp_path):
+    # Accepted risk: without level numbers the lowest levels of a model whose upper half levels have b=0
+    # (b is 0 on the half levels 0..53 of L137) are numbered as if they were the whole model. It is warned about
+    # when the top half level (index first - 1) is at more than 1000 Pa, which no model top is
+    A, B = l137
+    n = N - first + 1
+    assert B[first - 1] == 0.0
+    assert round(A[first - 1]) == top
+    assert (A[first - 1] > 1000.0) == warns
+
+    ds = _cmip6_dataset(l137, levels=list(range(first, N + 1)))
+
+    fl, messages = _read_top_warnings(ds, mode, tmp_path)
+
+    # the numbering and the coefficients are the same whether it warns or not
     t = fl.sel({"parameter.variable": "t"})
-    assert len(t) == 2 * 108
-    assert list(dict.fromkeys(_levels(t))) == list(range(108, 0, -1))
+    assert len(t) == 2 * n
+    assert list(dict.fromkeys(_levels(t))) == list(range(n, 0, -1))
     for f in t:
         assert isinstance(f.vertical, ParametricVertical)
         cA, cB = f.vertical.coefficients()
-        np.testing.assert_array_equal(cA, A[29:])
-        np.testing.assert_array_equal(cB, B[29:])
+        np.testing.assert_array_equal(cA, A[first - 1 :])
+        np.testing.assert_array_equal(cB, B[first - 1 :])
+
+    if warns:
+        assert len(messages) == 1
+        assert messages[0].startswith(
+            f"{TOP_WARNING}: its {n} levels were numbered 1..{n} as if they were the whole model, "
+            f"but its top half level is at {top} Pa, too low in the atmosphere for a model top. "
+        )
+        assert "may be wrong" in messages[0]
+        assert "standard_name='model_level_number'" in messages[0]
+    else:
+        assert messages == []
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_cmip6_suffix_warning_once_per_coordinate(l137, mode, tmp_path):
+    # the coordinate is shared by the variables, and it is decoded once: so is the warning
+    ds = _cmip6_dataset(l137, levels=list(range(54, N + 1)))
+    ds["u"] = ds["t"] + 1
+
+    with warnings.catch_warnings(record=True) as record:
+        warnings.simplefilter("always")
+        fl = _read(ds, mode, tmp_path)
+        assert len(list(fl.sel({"parameter.variable": ["t", "u"]}))) == 4 * 84
+        assert len(list(fl.sel({"vertical.level": 3}))) == 4
+
+    messages = [str(w.message) for w in record if str(w.message).startswith(TOP_WARNING)]
+    assert len(messages) == 1
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+def test_netcdf_hybrid_cmip6_suffix_warning_as_error(l137, mode, tmp_path, caplog):
+    # a warning that is turned into an error reaches the caller. It must not be taken for a decoding error:
+    # that is only logged and the levels are then read without the level numbers and the coefficients
+    ds = _cmip6_dataset(l137, levels=list(range(54, N + 1)))
+
+    with caplog.at_level(logging.DEBUG), warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(UserWarning, match=f"^{TOP_WARNING}: its 84 levels were numbered 1..84"):
+            _read(ds, mode, tmp_path)
+
+    assert not [r for r in caplog.records if "Cannot decode" in r.getMessage()]
+
+
+@pytest.mark.parametrize("mode", ["nc", "xr"])
+@pytest.mark.parametrize(
+    "case,first",
+    [
+        ("whole_model", 1),  # top at 0 Pa
+        ("non_zero_top", 1),  # top at 1 Pa
+        ("suffix_level_numbers", 30),  # the numbers are known: nothing to warn about
+        ("suffix_level_numbers", 54),
+        ("suffix_b_not_zero_at_top", 100),  # the evidence for the numbering does not hold, there is no numbering
+        ("prefix", 1),  # idem: the lowest half level is not the surface
+    ],
+)
+def test_netcdf_hybrid_cmip6_no_warning_about_the_top(l137, mode, case, first, tmp_path):
+    A, B = l137
+    kwargs = {}
+    if case == "non_zero_top":
+        A = A.copy()
+        A[0] = 1.0
+    elif case == "suffix_level_numbers":
+        kwargs = {"with_level_number": True}
+    if case == "prefix":
+        kwargs = {"levels": list(range(1, 51))}
+    elif first > 1:
+        kwargs = {**kwargs, "levels": list(range(first, N + 1))}
+
+    ds = _cmip6_dataset((A, B), **kwargs)
+
+    fl, messages = _read_top_warnings(ds, mode, tmp_path)
+    assert messages == []
+
+    t = fl.sel({"parameter.variable": "t"})
+    levels = list(dict.fromkeys(_levels(t)))
+    if case in ("whole_model", "non_zero_top"):
+        assert levels == list(range(N, 0, -1))
+    elif case == "suffix_level_numbers":
+        assert levels == list(range(N, first - 1, -1))
+        assert all(f.vertical.coefficients() is None for f in t)
+    else:
+        assert all(isinstance(x, float) for x in levels)
+        assert all(f.vertical.coefficients() is None for f in t)
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])

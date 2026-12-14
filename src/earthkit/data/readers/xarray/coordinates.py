@@ -115,6 +115,11 @@ class StepCoordinate(Coordinate):
 
 _HYBRID_STANDARD_NAME = "atmosphere_hybrid_sigma_pressure_coordinate"
 
+# Highest pressure (Pa) that the top half level of a model can have: a real model top is at a pressure below
+# 10 hPa (0 Pa for IFS/ERA5, 50 Pa for the CMIP model CanESM5, about 225 Pa for CESM2). When the level numbers are not
+# in the data, a top at a higher pressure means that the data may hold only the lowest levels of a model.
+_MODEL_TOP_MAX_PRESSURE = 1000.0
+
 
 class HybridLevels:
     """Decoded CF ``atmosphere_hybrid_sigma_pressure_coordinate`` of a dataset.
@@ -199,7 +204,15 @@ class HybridLevels:
         HybridLevels or None
             None when the coordinate cannot be decoded. A decoding error is logged as a warning, it
             never fails the read.
+
+        Warns
+        -----
+        UserWarning
+            If the model level numbers are not in the data and were numbered 1..n as if the levels were the
+            whole model (provisional numbering), but the top half level is at a pressure above
+            ``_MODEL_TOP_MAX_PRESSURE``: the data may hold only the lowest levels of a model.
         """
+        top = None
         try:
             from earthkit.data.field.cf import decode_parametric_vertical
 
@@ -208,6 +221,7 @@ class HybridLevels:
             level_numbers = model.level_numbers()
             if level_numbers is not None:
                 level_numbers = [int(x) for x in level_numbers]
+            top = model.provisional_top()
 
             coefficients = None
             try:
@@ -223,10 +237,26 @@ class HybridLevels:
             except ValueError as e:
                 LOG.debug("Hybrid coordinate %s: no half level coefficients: %s", name, e)
 
-            return cls(name, np.atleast_1d(ds[dim_coord].values).tolist(), level_numbers, coefficients)
+            hybrid = cls(name, np.atleast_1d(ds[dim_coord].values).tolist(), level_numbers, coefficients)
         except Exception as e:
             LOG.warning("Cannot decode the hybrid level coordinate %s: %s", name, e)
             return None
+
+        # This is outside the try block on purpose: a warning that the caller turns into an error must not
+        # be taken for a decoding error and swallowed by the except above.
+        if top is not None and top[0] > _MODEL_TOP_MAX_PRESSURE:
+            n = len(level_numbers)
+            warnings.warn(
+                f"The model level numbers of {name!r} are not in the data: its {n} levels were numbered 1..{n} "
+                f"as if they were the whole model, but its top half level is at {top[0]:.0f} Pa, too low in the "
+                "atmosphere for a model top. The data may hold only the lowest levels of a model, so these level "
+                "numbers may be wrong. Add a variable with standard_name='model_level_number' on the same "
+                "dimension to give the real numbers.",
+                UserWarning,
+                stacklevel=2,
+            )
+
+        return hybrid
 
 
 def _silence_hint(c: LevelCoordinate) -> str:

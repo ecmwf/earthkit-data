@@ -117,7 +117,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
     model whose upper half levels have ``b == 0`` is taken for the whole model and numbered
     ``1..n``. For example in ERA5 L137 ``B`` is 0 on the half levels 0..53, so levels 30..137 without
     level numbers are numbered 1..108, while levels 100..137 or 136..137 are not. Pass the level
-    numbers (``levels``) to avoid this.
+    numbers (``levels``) to avoid this. :meth:`provisional_top` returns the top half level that such a
+    numbering relies on: a pressure that is too high for a model top is a sign of this risk.
 
     Parameters
     ----------
@@ -358,13 +359,17 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         return result[0], result[1]
 
+    def _end_indices(self):
+        """Return the indices ``(surface, top)`` of the half levels at the two ends of the model, in level order."""
+        return (-1, 0) if self._positive == "down" else (0, -1)
+
     def _check_ends(self, A, B, top):
         """Check that the half level at the surface end is the surface and, if ``top``, the other end is a model top.
 
         The surface has ``ap == 0`` and ``b == 1``. A model top has ``b == 0`` and any ``ap >= 0``: the top
         of a hybrid model is not always at zero pressure (e.g. 50 Pa in the CMIP model CanESM5).
         """
-        surface, other = (-1, 0) if self._positive == "down" else (0, -1)
+        surface, other = self._end_indices()
 
         if not (abs(B[surface] - 1.0) <= _B_TOLERANCE and abs(A[surface]) <= _AP_TOLERANCE):
             raise ValueError(
@@ -437,6 +442,29 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         except ValueError:
             return None
         return self._provisional
+
+    def provisional_top(self):
+        """Return the model top half level that the provisional numbering of unknown levels relies on.
+
+        Returns
+        -------
+        tuple of float or None
+            ``(ap, b)`` of the half level at the model top (``b`` is 0 within 1e-9, the pressure is ``ap``) when
+            the level numbers are unknown and :meth:`level_numbers` returns the provisional numbering, for both
+            values of ``positive``. None when the levels are known, or the evidence for the provisional
+            numbering does not hold.
+
+            A real model top is at a low pressure. A high ``ap`` means that the object may only hold the lowest
+            levels of a model whose upper half levels have ``b == 0``, see the accepted risk in the class.
+        """
+        if self._levels is not None:
+            return None
+        try:
+            A, B = self._unknown_levels_evidence()
+        except ValueError:
+            return None
+        top = self._end_indices()[1]
+        return float(A[top]), float(B[top])
 
     def half_level_coefficients(self):
         """Return the half level coefficients of the whole model.

@@ -9,6 +9,9 @@
 # nor does it submit to any jurisdiction.
 #
 
+import os
+import tempfile
+import warnings
 from typing import NamedTuple
 
 import pytest
@@ -49,6 +52,8 @@ def read_source(source):
     }[source]()
 
 
+# NOTE for developers: the reference files (<ref>.nc) are stored on the remote test-data server. To regenerate
+# them or to create the file for a newly added RefCase, see `_make_reference_files()` below.
 REF_CASES = [
     # lnsp, 137 levels
     RefCase("137-squeeze", "137", dict(squeeze=True), "137_squeeze"),
@@ -85,8 +90,83 @@ REF_CASES = [
 ]
 
 
+def _make_reference_files(target_dir=None):
+    """Regenerate the netCDF reference files used by :func:`test_xr_engine_hybrid_era5_reference`.
+
+    For each distinct reference name in ``REF_CASES`` the first ``RefCase`` using it is
+    evaluated exactly as in the test (``read_source(source).to_xarray(add_earthkit_attrs=False,
+    **kwargs)``) and the resulting dataset is written to ``<ref>.nc``. The other cases with the same
+    ``ref`` give the same dataset, as the test checks each of them against the same file. New ``RefCase``
+    objects are picked up automatically; cases whose source is not available in :func:`read_source`
+    are skipped with a warning.
+
+    The input GRIB files are read from the remote test-data server, so network access is required.
+
+    The files are written with the **current** code, so they lock in the current ``to_xarray()``
+    output (including all attributes, since the test uses ``assert_identical``). Regenerate them
+    only when a change of the output is intended and has been reviewed.
+
+    The test itself always reads the references from the remote server, not from ``target_dir``.
+    The regenerated files must therefore be uploaded manually to the remote test-data server into
+    the directory ``xr_engine/reference_datasets/``, i.e. to
+    ``earthkit_remote_test_data_file("xr_engine", "reference_datasets", "<ref>.nc")``
+    (``https://sites.ecmwf.int/repository/earthkit-data/test-data/xr_engine/reference_datasets/<ref>.nc``).
+
+    Run it from the root of the repository with the command below (``python -c`` puts the current
+    directory on ``sys.path``; from a script, set ``PYTHONPATH`` to the root of the repository)::
+
+        python -c "from tests.xr_engine.test_xr_engine_hybrid_era5_cmp import _make_reference_files as f; print(f())"
+
+    Parameters
+    ----------
+    target_dir : str or path-like, optional
+        Directory to write the files to. It is created if it does not exist. When ``None``
+        (default), a new temporary directory is created.
+
+    Returns
+    -------
+    list of str
+        Paths of the written files.
+    """
+    if target_dir is None:
+        target_dir = tempfile.mkdtemp(prefix="earthkit-hybrid-era5-ref-")
+    else:
+        os.makedirs(target_dir, exist_ok=True)
+
+    paths = []
+    done = set()
+    for c in REF_CASES:
+        if c.ref in done:
+            continue
+
+        try:
+            fl = read_source(c.source)
+        except KeyError as e:
+            if e.args != (c.source,):
+                raise
+            warnings.warn(f"Reference {c.ref!r} skipped: the source {c.source!r} is not available in read_source()")
+            continue
+
+        with warnings.catch_warnings():
+            if c.warns:
+                warnings.filterwarnings("ignore", message="No surface pressure variable found", category=UserWarning)
+            ds = fl.to_xarray(add_earthkit_attrs=False, **c.kwargs)
+
+        path = os.path.join(target_dir, c.ref + ".nc")
+        ds.to_netcdf(path)
+        ds.close()
+        done.add(c.ref)
+        paths.append(path)
+
+    return paths
+
+
 @pytest.mark.parametrize("c", [pytest.param(c, id=c.id) for c in REF_CASES])
 def test_xr_engine_hybrid_era5_reference(c):
+    # NOTE for developers: the reference files are stored on the remote test-data server and the comparison
+    # below is exact (assert_identical). To regenerate them (after an intended change of the output of
+    # to_xarray()) or to create the file for a new RefCase, use `_make_reference_files()` defined in this
+    # module; its docstring explains how to run it and how to upload the files.
     fl = read_source(c.source)
     if c.warns:
         with pytest.warns(UserWarning, match="No surface pressure variable found"):
