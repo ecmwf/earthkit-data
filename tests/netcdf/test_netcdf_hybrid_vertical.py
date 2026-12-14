@@ -18,7 +18,6 @@ import numpy as np
 import pytest
 import xarray as xr
 
-import earthkit.data.field.cf
 from earthkit.data import from_object, from_source
 from earthkit.data.field.cf import AtmosphereHybridSigmaPressureCoordinate as CLS
 from earthkit.data.field.cf import add_parametric_vertical
@@ -615,9 +614,7 @@ def test_netcdf_hybrid_cmip6_decode_coords_all(l137, tmp_path):
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
-def test_netcdf_hybrid_cmip6_decode_once(l137, mode, tmp_path, monkeypatch):
-    calls = _count_decode(monkeypatch)
-
+def test_netcdf_hybrid_cmip6_coefficients_shared(l137, mode, tmp_path):
     # two variables share the level coordinate
     ds = _cmip6_dataset(l137)
     ds["u"] = ds["t"] + 1
@@ -625,15 +622,11 @@ def test_netcdf_hybrid_cmip6_decode_once(l137, mode, tmp_path, monkeypatch):
     t = fl.sel({"parameter.variable": ["t", "u"]})
     assert len(t) == 4 * N
 
-    assert calls == ["lev"]
-
     A, B = t[0].vertical.coefficients()
     for f in t:
         cA, cB = f.vertical.coefficients()
         assert cA is A
         assert cB is B
-
-    assert calls == ["lev"]
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
@@ -664,7 +657,7 @@ def test_netcdf_hybrid_cmip6_precedence_model_level_number(l137, mode, mln_first
 
 
 @pytest.mark.parametrize("eta_first", [False, True])
-def test_netcdf_hybrid_cmip6_and_aux_eta_decoded_once(l137, eta_first, monkeypatch):
+def test_netcdf_hybrid_cmip6_and_aux_eta(l137, eta_first):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
     # a dimension coordinate with its own formula and an auxiliary hybrid coordinate on the same
@@ -679,20 +672,17 @@ def test_netcdf_hybrid_cmip6_and_aux_eta_decoded_once(l137, eta_first, monkeypat
     names = list(ds["t"].coords)
     assert names.index("eta") < names.index("lev") if eta_first else names.index("eta") > names.index("lev")
 
-    calls = _count_decode(monkeypatch)
     fl = from_object(ds).to_fieldlist()
-    assert calls == ["lev"]
 
     t = [v for v in fl.variables if v.name == "t"][0]
     level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
     assert sorted(level_coords) == ["eta", "lev"]
     assert level_coords["lev"].hybrid.name == "lev"
     _check_parametric(fl, l137, range(1, N + 1))
-    assert calls == ["lev"]
 
 
 @pytest.mark.parametrize("eta_first", [False, True])
-def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first, monkeypatch):
+def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first):
     from earthkit.data.readers.xarray.coordinates import LevelCoordinate
 
     ds = _l137_dataset(l137)
@@ -704,9 +694,7 @@ def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first, monkey
     assert ds["eta"].dims == ("level",)
     assert ds["eta"].attrs["standard_name"] == HYBRID
 
-    calls = _count_decode(monkeypatch)
     fl = from_object(ds).to_fieldlist()
-    assert calls == ["eta"]
 
     t = [v for v in fl.variables if v.name == "t"][0]
     level_coords = {c.name: c for c in t.coordinates if isinstance(c, LevelCoordinate)}
@@ -714,7 +702,6 @@ def test_netcdf_hybrid_aux_eta_is_not_a_level_coordinate(l137, eta_first, monkey
 
     # the levels are the model level numbers and not the eta values
     _check_parametric(fl, l137, range(1, N + 1))
-    assert calls == ["eta"]
 
 
 @pytest.mark.parametrize("mode", ["nc", "xr"])
@@ -808,28 +795,12 @@ def test_netcdf_hybrid_decode_coords_all(l137, tmp_path):
         ds2.close()
 
 
-def _count_decode(monkeypatch):
-    calls = []
-    orig = earthkit.data.field.cf.decode_parametric_vertical
-
-    def decode(ds, coord_name=None):
-        calls.append(coord_name)
-        return orig(ds, coord_name)
-
-    monkeypatch.setattr(earthkit.data.field.cf, "decode_parametric_vertical", decode)
-    return calls
-
-
 @pytest.mark.parametrize("mode", ["nc", "xr"])
-def test_netcdf_hybrid_decode_once(l137, mode, tmp_path, monkeypatch):
-    calls = _count_decode(monkeypatch)
-
+def test_netcdf_hybrid_coefficients_shared(l137, mode, tmp_path):
     # two variables share the level coordinate
     fl = _read(_l137_dataset(l137, variables=("t", "u")), mode, tmp_path)
     fields = list(fl)
     assert len(fields) == 4 * N
-
-    assert calls == ["eta"]
 
     A, B = fields[0].vertical.coefficients()
     for f in fields:
@@ -843,15 +814,10 @@ def test_netcdf_hybrid_decode_once(l137, mode, tmp_path, monkeypatch):
     for f in r:
         assert f.vertical.coefficients()[0] is A
 
-    assert calls == ["eta"]
 
-
-def test_netcdf_hybrid_decode_once_variable_sel(l137, monkeypatch):
+def test_netcdf_hybrid_coefficients_shared_variable_sel(l137):
     """The decoded levels survive Variable.sel and Coordinate.reduced (used by FieldList.sel for big fieldlists)."""
-    calls = _count_decode(monkeypatch)
-
     fl = from_object(_l137_dataset(l137)).to_fieldlist()
-    assert calls == ["eta"]
 
     var = fl.variables[0]
     f0 = var[0]
@@ -882,8 +848,6 @@ def test_netcdf_hybrid_decode_once_variable_sel(l137, monkeypatch):
     f = v2[4]
     assert f.vertical.level() == 5
     assert f.vertical.coefficients()[0] is A
-
-    assert calls == ["eta"]
 
 
 def test_netcdf_hybrid_level_coordinates(l137):

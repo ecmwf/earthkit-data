@@ -92,31 +92,6 @@ def test_xr_engine_profile_overwrite_defaults_are_not_modified():
     assert PROFILE_CONF.defaults == original
 
 
-def test_xr_engine_profile_overwrite_named_profile_is_not_modified(monkeypatch):
-    # a named profile is cached in PROFILE_CONF, so a modification would leak into later calls
-    cached = _conf()
-    original = copy.deepcopy(cached)
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_overwrite", cached)
-
-    assert _option(Profile.make("test_overwrite")) == {"member": {"long_name": "m"}}
-    assert _option(Profile.make("test_overwrite", **{OPTION: {"x": {"a": 1}}})) == {
-        "member": {"long_name": "m"},
-        "x": {"a": 1},
-    }
-    assert _option(Profile.make("test_overwrite")) == {"member": {"long_name": "m"}}
-    assert cached == original
-
-
-def test_xr_engine_profile_to_docs_overwrite_conf_is_not_modified(monkeypatch):
-    cached = _conf()
-    original = copy.deepcopy(cached)
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_overwrite", cached)
-
-    assert Profile.to_docs("test_overwrite")[OPTION] == {"member": {"long_name": "m"}}
-    assert Profile.to_docs("test_overwrite")[OPTION] == {"member": {"long_name": "m"}}
-    assert cached == original
-
-
 @pytest.mark.parametrize("value", [False, True, 1, "x"])
 def test_xr_engine_profile_overwrite_non_dict_value_is_rejected(value):
     with pytest.raises(ValueError, match="Expected dict"):

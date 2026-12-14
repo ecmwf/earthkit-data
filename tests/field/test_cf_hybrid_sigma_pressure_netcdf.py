@@ -613,6 +613,21 @@ def test_cf_hybrid_decode_bounds_without_formula_terms(caplog):
     assert "formula_terms" in caplog.text
 
 
+@pytest.mark.parametrize("value", [np.array(["lev_bnds", "other"]), ["lev_bnds"], 3])
+def test_cf_hybrid_decode_bounds_attribute_not_str(caplog, value):
+    # a bounds attribute that is not a str is ignored with a warning, the decode does not fail
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+    ds = _cmip6_dataset()
+    ds["lev"].attrs["bounds"] = value
+    with caplog.at_level(logging.WARNING):
+        d = CLS.from_xarray(ds, "lev")
+    assert d.ap_bnds is None
+    assert d.b_bnds is None
+    np.testing.assert_array_equal(d.ap, ref.ap)
+    np.testing.assert_array_equal(d.b, ref.b)
+    assert "is not a str" in caplog.text
+
+
 def test_cf_hybrid_decode_bounds_mismatch():
     ds = _cmip6_dataset()
     ds["lev_bnds"].attrs["formula_terms"] = "ap: ap_bnds b: b_bnds ps: other"
@@ -1647,3 +1662,443 @@ def test_cf_hybrid_object_is_strictly_1d():
     for bad in (1, np.float64(2.0), [[1, 2]], [[1], [2]]):
         with pytest.raises(ValueError, match="1D"):
             _as_levels(bad)
+
+
+# ---------------------------------------------------------------------------
+# second method of CF 7.1.4: the bounds are given by the "bounds" attribute of the term variables
+# ---------------------------------------------------------------------------
+
+# The level bounds variable has no formula_terms (datasets before CF 1.7), the term variables ap/a and b have
+# a bounds attribute. The result must be the same as with the formula_terms of the bounds variable.
+
+
+def _second_method(ds, level_bnds, terms):
+    """Return a copy of ``ds`` with the bounds given by the second method.
+
+    The ``formula_terms`` of the variable ``level_bnds`` are removed and the ``bounds`` attribute of each
+    term variable is set, ``terms`` maps the names of the term variables to those of their bounds.
+    """
+    ds = ds.copy(deep=True)
+    del ds[level_bnds].attrs["formula_terms"]
+    for name, bnds in terms.items():
+        ds[name].attrs["bounds"] = bnds
+    return ds
+
+
+def _encoded_second_method(m):
+    return _second_method(m.encode(), "eta_bnds", {"ap": "ap_bnds", "b": "b_bnds"})
+
+
+def _cmip6_second_method():
+    return _second_method(_cmip6_dataset(), "lev_bnds", {"ap": "ap_bnds", "b": "b_bnds"})
+
+
+def _as_read(ds, mode, tmp_path):
+    """Return ``ds`` as read by xarray: "memory" (as is), "file" or "coords_all" (``decode_coords="all"``)."""
+    if mode == "memory":
+        return ds
+
+    # xarray only moves the attributes to the encoding when all the variables of the formula terms exist
+    ds = ds.copy(deep=True)
+    ds["sp"] = (("lat",), np.array([100000.0, 95000.0]), {"units": "Pa"})
+    ds.to_netcdf(tmp_path / "second_method.nc")
+    with xr.open_dataset(tmp_path / "second_method.nc", decode_coords="all" if mode == "coords_all" else True) as f:
+        return f.load()
+
+
+def _assert_second_method_ignored(caplog, ds, reason, ref):
+    """Check that ``ds`` is decoded without bounds, with a warning that gives ``reason``, as ``ref`` otherwise.
+
+    The second method is optional, so a problem with its variables is never an error.
+    """
+    for decode in (lambda: CLS.from_xarray(ds, "lev"), lambda: decode_parametric_vertical(ds, "lev")):
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            d = decode()
+        assert d.ap_bnds is None
+        assert d.b_bnds is None
+        _assert_same(ref, d, with_bounds=False)
+        assert "bounds are ignored" in caplog.text
+        assert reason in caplog.text
+
+
+@pytest.mark.parametrize("mode", ["memory", "file", "coords_all"])
+def test_cf_hybrid_decode_second_method_bounds(full_model, mode, tmp_path):
+    ds = _as_read(_encoded_second_method(full_model), mode, tmp_path)
+    assert "formula_terms" not in ds["eta_bnds"].attrs
+    assert "formula_terms" not in ds["eta_bnds"].encoding
+    if mode == "coords_all":
+        assert "bounds" not in ds["ap"].attrs
+        assert ds["ap"].encoding["bounds"] == "ap_bnds"
+
+    for d in (CLS.from_xarray(ds, "eta"), decode_parametric_vertical(ds), decode_parametric_vertical(ds, "eta")):
+        _assert_same(full_model, d)
+        assert d.ap_bnds.shape == (137, 2)
+        A, B = d.half_level_coefficients()
+        np.testing.assert_array_equal(A, full_model.half_level_coefficients()[0])
+        np.testing.assert_array_equal(B, full_model.half_level_coefficients()[1])
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("case", _VERTEX_CASES)
+def test_cf_hybrid_decode_second_method_vertex_order(l137, case, reverse):
+    # the vertices of each cell are put in level order, whatever the order in the dataset
+    m = _vertex_models(l137)[case]
+    ds = _encoded_second_method(m)
+    if reverse:
+        for name in ("ap_bnds", "b_bnds", "eta_bnds"):
+            ds[name] = ds[name].copy(data=ds[name].values[:, ::-1])
+        assert not np.array_equal(ds["eta_bnds"].values, m.encode()["eta_bnds"].values)
+
+    _assert_same(m, CLS.from_xarray(ds, "eta"))
+
+    # the same for a scalar coordinate
+    for k in range(len(m)):
+        d = CLS.from_xarray(ds.isel(level=k), "eta")
+        _assert_one_level(d)
+        _assert_same(_one_level_model(m, k), d)
+
+
+@pytest.mark.parametrize("k", [0, 49, 136])
+@pytest.mark.parametrize("mode", ["memory", "file", "coords_all"])
+def test_cf_hybrid_decode_second_method_scalar_coordinate(full_model, k, mode, tmp_path):
+    ds = _as_read(_encoded_second_method(full_model).isel(level=k), mode, tmp_path)
+    assert ds["eta"].dims == ()
+    assert ds["ap_bnds"].dims == ("bnds",)
+
+    for d in (CLS.from_xarray(ds, "eta"), decode_parametric_vertical(ds)):
+        _assert_one_level(d)
+        _assert_same(_one_level_model(full_model, k), d)
+
+
+def test_cf_hybrid_decode_second_method_same_as_first():
+    # the same values as with the formula_terms of the bounds variable, on the hand-built CMIP dataset
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+    assert ref.ap_bnds is not None
+
+    ds = _cmip6_second_method()
+    assert "formula_terms" not in ds["lev_bnds"].attrs
+    _assert_same(ref, CLS.from_xarray(ds, "lev"))
+
+    # one level
+    ref = CLS.from_xarray(_cmip6_dataset().isel(lev=1), "lev")
+    d = CLS.from_xarray(ds.isel(lev=1), "lev")
+    _assert_one_level(d)
+    _assert_same(ref, d)
+
+    # the bounds attributes only in the encoding, as xarray.open_dataset(decode_coords="all") does
+    for name in ("ap", "b"):
+        ds[name].encoding["bounds"] = ds[name].attrs.pop("bounds")
+    _assert_same(CLS.from_xarray(_cmip6_dataset(), "lev"), CLS.from_xarray(ds, "lev"))
+
+
+def test_cf_hybrid_decode_second_method_transposed_bounds():
+    ds = _cmip6_second_method()
+    ds["ap_bnds"] = ds["ap_bnds"].transpose("bnds", "lev")
+    ds["b_bnds"] = ds["b_bnds"].transpose("bnds", "lev")
+    _assert_same(CLS.from_xarray(_cmip6_dataset(), "lev"), CLS.from_xarray(ds, "lev"))
+
+
+def test_cf_hybrid_decode_second_method_a_form():
+    # the "a" form with p0 (CESM style): ap = a * p0
+    ds = _cesm_dataset()
+    hyai = np.array([[0.0, 0.01], [0.01, 0.02], [0.02, 0.0]])
+    hybi = np.array([[0.0, 0.0], [0.0, 0.5], [0.5, 1.0]])
+    ds["hyai"] = (("lev", "nbnd"), hyai)
+    ds["hybi"] = (("nbnd", "lev"), hybi.T)
+    ds["lev_bnds"] = (("lev", "nbnd"), hyai + hybi, {"formula_terms": "a: hyai b: hybi p0: P0 ps: PS"})
+    ds["lev"].attrs["bounds"] = "lev_bnds"
+    ref = CLS.from_xarray(ds, "lev")
+    assert ref.ap_bnds is not None
+
+    ds = _second_method(ds, "lev_bnds", {"hyam": "hyai", "hybm": "hybi"})
+    d = CLS.from_xarray(ds, "lev")
+    np.testing.assert_allclose(d.ap_bnds, hyai * 100000.0)
+    np.testing.assert_array_equal(d.b_bnds, hybi)
+    _assert_same(ref, d)
+
+    # a p0 in hPa converts the bounds too
+    ds["P0"] = ((), 1000.0, {"units": "hPa"})
+    _assert_same(ref, CLS.from_xarray(ds, "lev"))
+    d = CLS.from_xarray(ds.isel(lev=2), "lev")
+    _assert_one_level(d)
+    np.testing.assert_array_equal(d.ap_bnds, ref.ap_bnds[[2]])
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds[[2]])
+
+    # without p0 ap is zero, also in the bounds
+    ds["lev"].attrs["formula_terms"] = "a: hyam b: hybm ps: PS"
+    d = CLS.from_xarray(ds, "lev")
+    assert d.p0 == 0.0
+    np.testing.assert_array_equal(d.ap_bnds, np.zeros((3, 2)))
+    np.testing.assert_array_equal(d.b_bnds, hybi)
+
+
+def test_cf_hybrid_decode_second_method_omitted_terms():
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+
+    # no b: zero in the bounds too, the bounds of b are not needed
+    ds = _cmip6_second_method()
+    ds["lev"].attrs["formula_terms"] = "ap: ap ps: ps"
+    del ds["b"].attrs["bounds"]
+    ap_bnds = np.array([[0.0, 1000.0], [1000.0, 3000.0], [3000.0, 6000.0]])
+    ds["ap_bnds"] = (("lev", "bnds"), ap_bnds, ds["ap_bnds"].attrs)
+    d = CLS.from_xarray(ds, "lev")
+    np.testing.assert_array_equal(d.ap_bnds, ap_bnds)
+    np.testing.assert_array_equal(d.b_bnds, np.zeros((3, 2)))
+
+    # no ap: zero in the bounds too
+    ds = _cmip6_second_method()
+    ds["lev"].attrs["formula_terms"] = "b: b ps: ps"
+    del ds["ap"].attrs["bounds"]
+    d = CLS.from_xarray(ds, "lev")
+    np.testing.assert_array_equal(d.ap_bnds, np.zeros((3, 2)))
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds)
+
+    # the p0 term is the same as for the coordinate
+    ds = _cmip6_second_method()
+    ds["p0"] = ((), 90000.0, {"units": "Pa"})
+    ds["lev"].attrs["formula_terms"] = "ap: ap b: b ps: ps p0: p0"
+    d = CLS.from_xarray(ds, "lev")
+    assert d.p0 == 90000.0
+    np.testing.assert_array_equal(d.ap_bnds, ref.ap_bnds)
+
+
+def test_cf_hybrid_decode_second_method_units_of_parent(caplog):
+    # a bounds variable without units has those of its term variable (CF 7.1), a bounds variable with units its own
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+    ds = _cmip6_second_method()
+    ds["ap"] = ("lev", ds["ap"].values / 100.0, {**ds["ap"].attrs, "units": "hPa"})
+    ds["ap_bnds"] = (("lev", "bnds"), ds["ap_bnds"].values / 100.0)
+    d = CLS.from_xarray(ds, "lev")
+    np.testing.assert_allclose(d.ap, ref.ap)
+    np.testing.assert_allclose(d.ap_bnds, ref.ap_bnds)
+    np.testing.assert_array_equal(d.b_bnds, ref.b_bnds)
+
+    ds["ap_bnds"].attrs["units"] = "Pa"
+    np.testing.assert_allclose(CLS.from_xarray(ds, "lev").ap_bnds, ref.ap_bnds / 100.0)
+
+    # the units of the bounds variable are checked as those of any term: wrong units, no bounds and a warning
+    ds = _cmip6_second_method()
+    ds["b_bnds"].attrs["units"] = "Pa"
+    _assert_second_method_ignored(caplog, ds, "'b_bnds' of formula term 'b' must be dimensionless, got units 'Pa'", ref)
+
+    # nothing is inherited with the first method when the term variable does not refer to the bounds variable
+    ds = _cmip6_dataset()
+    ds["ap"].attrs["units"] = "hPa"
+    del ds["ap_bnds"].attrs["units"]
+    np.testing.assert_array_equal(CLS.from_xarray(ds, "lev").ap_bnds, ref.ap_bnds)
+
+
+def test_cf_hybrid_decode_second_method_missing_term_bounds(caplog):
+    # the bounds of a vertical term are missing: no bounds, a warning
+    for removed in (("ap",), ("b",), ("ap", "b")):
+        ds = _cmip6_second_method()
+        for name in removed:
+            del ds[name].attrs["bounds"]
+
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            d = CLS.from_xarray(ds, "lev")
+        assert d.ap_bnds is None
+        assert d.b_bnds is None
+        assert "formula_terms" in caplog.text
+        assert "no bounds attribute" in caplog.text
+        for name in removed:
+            assert repr(name) in caplog.text
+        np.testing.assert_array_equal(d.ap, _cmip6_dataset()["ap"].values)
+
+    # the same for a scalar coordinate
+    ds = _cmip6_second_method().isel(lev=1)
+    del ds["b"].attrs["bounds"]
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        d = CLS.from_xarray(ds, "lev")
+    _assert_one_level(d, with_bounds=False)
+    assert "no bounds attribute" in caplog.text
+
+    # a bounds attribute which is not a variable name is not a bounds variable
+    for value in ("", np.array(["b_bnds"]), 3):
+        ds = _cmip6_second_method()
+        ds["b"].attrs["bounds"] = value
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            assert CLS.from_xarray(ds, "lev").b_bnds is None
+        assert "no bounds attribute" in caplog.text
+
+    # no vertical term at all
+    ds = _cmip6_second_method()
+    ds["lev"].attrs["formula_terms"] = "ps: ps"
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        assert CLS.from_xarray(ds, "lev").ap_bnds is None
+    assert "no bounds attribute" in caplog.text
+
+
+def test_cf_hybrid_decode_second_method_needs_level_bounds():
+    # the bounds are those of the coordinate: without its bounds attribute (or with a variable that does not exist)
+    # the term bounds are not used
+    ds = _cmip6_second_method()
+    del ds["lev"].attrs["bounds"]
+    d = CLS.from_xarray(ds, "lev")
+    assert d.ap_bnds is None
+    assert d.b_bnds is None
+
+    ds = _cmip6_second_method()
+    ds["lev"].attrs["bounds"] = "nothing"
+    assert CLS.from_xarray(ds, "lev").ap_bnds is None
+
+
+def test_cf_hybrid_decode_second_method_invalid_is_ignored(caplog):
+    # the second method is optional: the term bounds are validated as with the first method, but a problem gives
+    # no bounds and a warning that names the variable and the reason, never an error (the reader would then drop
+    # the whole coordinate, which it does not for a dataset without bounds)
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+
+    def check(reason, **variables):
+        ds = _cmip6_second_method()
+        for name, (dims, values) in variables.items():
+            ds[name] = (dims, np.array(values), ds[name].attrs)
+        _assert_second_method_ignored(caplog, ds, reason, ref)
+
+    # not 2D with the level dimension
+    check(
+        "Bounds variable 'ap_bnds' of formula term 'ap' must be 2D with dimension 'lev', got dims ('bnds',)",
+        ap_bnds=(("bnds",), [0.0, 1.0]),
+    )
+    check(
+        "Bounds variable 'b_bnds' of formula term 'b' must be 2D with dimension 'lev', got dims ('x', 'bnds')",
+        b_bnds=(("x", "bnds"), np.zeros((3, 2))),
+    )
+    check(
+        "Bounds variable 'ap_bnds' of formula term 'ap' must be 2D with dimension 'lev', got dims ('lev',)",
+        ap_bnds=(("lev",), np.zeros(3)),
+    )
+    # wrong shape
+    check(
+        "Bounds variable 'b_bnds' of formula term 'b' must have shape (3, 2), got (3, 3)",
+        b_bnds=(("lev", "three"), np.zeros((3, 3))),
+    )
+    # not finite, not numeric
+    check(
+        "Variable 'ap_bnds' of formula term 'ap' has missing or non-finite values",
+        ap_bnds=(("lev", "bnds"), np.full((3, 2), np.nan)),
+    )
+    check("Variable 'b_bnds' of formula term 'b' is not numeric", b_bnds=(("lev", "bnds"), np.full((3, 2), "x")))
+    # the level bounds variable is also validated
+    check(
+        "Level bounds variable 'lev_bnds' must be 2D with dimension 'lev', got dims ('bnds',)",
+        lev_bnds=(("bnds",), [0.0, 1.0]),
+    )
+
+    # the variable of the bounds does not exist
+    ds = _cmip6_second_method()
+    ds["b"].attrs["bounds"] = "nothing"
+    _assert_second_method_ignored(caplog, ds, "Variable 'nothing' of formula term 'b' not found in dataset", ref)
+
+    # the bounds attribute is in the encoding
+    ds = _cmip6_second_method()
+    ds["ap"].encoding["bounds"] = ds["ap"].attrs.pop("bounds")
+    ds["ap_bnds"] = (("bnds",), [0.0, 1.0], ds["ap_bnds"].attrs)
+    _assert_second_method_ignored(caplog, ds, "Bounds variable 'ap_bnds' of formula term 'ap' must be 2D", ref)
+
+    # scalar coordinate: the bounds terms must be 1D of size 2
+    ref1 = CLS.from_xarray(_cmip6_dataset().isel(lev=1), "lev")
+    ds = _cmip6_second_method().isel(lev=1)
+    ds["ap_bnds"] = ((), 0.5, ds["ap_bnds"].attrs)
+    _assert_second_method_ignored(
+        caplog, ds, "Bounds variable 'ap_bnds' of formula term 'ap' must be 1D of size 2, got dims ()", ref1
+    )
+
+    ds = _cmip6_second_method().isel(lev=1)
+    ds["b_bnds"] = (("x",), [0.0, 0.5, 1.0], ds["b_bnds"].attrs)
+    _assert_second_method_ignored(
+        caplog, ds, "Bounds variable 'b_bnds' of formula term 'b' must have shape (2,), got (3,)", ref1
+    )
+
+    ds = _cmip6_second_method().isel(lev=1)
+    ds["lev_bnds"] = ((), 0.5)
+    _assert_second_method_ignored(
+        caplog, ds, "Level bounds variable 'lev_bnds' must be 1D of size 2, got dims ()", ref1
+    )
+
+
+def test_cf_hybrid_decode_both_methods(caplog):
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+
+    # consistent: the same result, no warning
+    ds = _cmip6_dataset()
+    ds["ap"].attrs["bounds"] = "ap_bnds"
+    ds["b"].attrs["bounds"] = "b_bnds"
+    with caplog.at_level(logging.WARNING):
+        d = CLS.from_xarray(ds, "lev")
+    _assert_same(ref, d)
+    assert caplog.text == ""
+
+    # the formula_terms of the bounds variable are used, the attributes that differ are reported
+    ds["ap"].attrs["bounds"] = "b_bnds"
+    ds["b"].attrs["bounds"] = "ap_bnds"
+    with caplog.at_level(logging.WARNING):
+        d = CLS.from_xarray(ds, "lev")
+    _assert_same(ref, d)
+    assert caplog.text.count("differs from the") == 2
+    assert "'ap'" in caplog.text
+    assert "'b'" in caplog.text
+
+    # the bounds attribute of only one of the terms
+    ds = _cmip6_dataset()
+    ds["ap"].attrs["bounds"] = "ap_bnds"
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        d = CLS.from_xarray(ds, "lev")
+    _assert_same(ref, d)
+    assert caplog.text == ""
+
+    # the errors of the first method are kept (the second method only warns)
+    ds = _cmip6_second_method()
+    ds["lev_bnds"].attrs["formula_terms"] = "ap: ap_bnds b: b_bnds ps: other"
+    with pytest.raises(ValueError, match="'ps' term of the bounds variable"):
+        CLS.from_xarray(ds, "lev")
+
+    for name, dims, values in (
+        ("ap_bnds", ("bnds",), [0.0, 1.0]),
+        ("b_bnds", ("lev", "three"), np.zeros((3, 3))),
+        ("ap_bnds", ("lev", "bnds"), np.full((3, 2), np.nan)),
+    ):
+        ds = _cmip6_dataset()
+        ds["ap"].attrs["bounds"] = "ap_bnds"
+        ds["b"].attrs["bounds"] = "b_bnds"
+        ds[name] = (dims, np.array(values), ds[name].attrs)
+        with pytest.raises(ValueError, match=f"Bounds variable '{name}'|non-finite"):
+            CLS.from_xarray(ds, "lev")
+        with pytest.raises(ValueError, match=f"Bounds variable '{name}'|non-finite"):
+            decode_parametric_vertical(ds, "lev")
+
+    # a bounds attribute of a term variable that names a missing variable is not used with the first method
+    ds = _cmip6_dataset()
+    ds["b"].attrs["bounds"] = "nothing"
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        _assert_same(ref, CLS.from_xarray(ds, "lev"))
+    assert caplog.text.count("differs from the") == 1
+
+
+def test_cf_hybrid_decode_first_method_non_string_term_bounds_attribute(caplog):
+    # a bounds attribute that is not a string (an array, a number) cannot name a variable: with the first method
+    # it is ignored (not compared with the formula_terms of the bounds variable), the decode succeeds
+    ref = CLS.from_xarray(_cmip6_dataset(), "lev")
+    for value in (np.array(["ap_bnds", "b_bnds"]), np.array([1.0, 2.0]), 3, 2.5, ["ap_bnds"], b"ap_bnds"):
+        ds = _cmip6_dataset()
+        ds["ap"].attrs["bounds"] = value
+        ds["b"].attrs["bounds"] = value
+        caplog.clear()
+        with caplog.at_level(logging.WARNING):
+            d = CLS.from_xarray(ds, "lev")
+            d2 = decode_parametric_vertical(ds, "lev")
+        _assert_same(ref, d)
+        _assert_same(ref, d2)
+        assert caplog.text == ""
+
+    # also in the encoding
+    ds = _cmip6_dataset()
+    ds["ap"].encoding["bounds"] = np.array(["ap_bnds"])
+    _assert_same(ref, CLS.from_xarray(ds, "lev"))

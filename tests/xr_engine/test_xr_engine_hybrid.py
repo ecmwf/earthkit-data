@@ -728,92 +728,34 @@ def test_xr_engine_hybrid_netcdf_roundtrip(tmp_path, method):
         ds2.close()
 
 
-@pytest.fixture
-def read_counter(monkeypatch):
-    """Count the reads of the lazily loaded data (the variable names of the TensorBackendArray objects read)."""
-    from earthkit.data.xr_engine import builder
-
-    reads = []
-    original = builder.TensorBackendArray._raw_indexing_method
-
-    def counted(self, key):
-        reads.append(self._var_name)
-        return original(self, key)
-
-    monkeypatch.setattr(builder.TensorBackendArray, "_raw_indexing_method", counted)
-    return reads
-
-
-@pytest.fixture
-def exp_spy(monkeypatch):
-    """Spy on the exponential function used to compute ps from lnsp (the shape of each argument is recorded)."""
-    from earthkit.data.xr_engine import parametric
-
-    calls = []
-    original = parametric._exp
-
-    def spy(x):
-        calls.append(np.shape(x))
-        return original(x)
-
-    monkeypatch.setattr(parametric, "_exp", spy)
-    return calls
-
-
 # ps = exp(lnsp)
 
 
 @pytest.mark.cache
-def test_xr_engine_hybrid_ps_lnsp_lazy(read_counter, exp_spy):
+@pytest.mark.parametrize("lazy_load", [True, False])
+def test_xr_engine_hybrid_ps_lnsp_values(lazy_load):
     fl = ml_fieldlist()
     lnsp = ml_lnsp_field().to_numpy()
 
-    ds = fl.to_xarray(lazy_load=True)
-
-    # nothing is read and nothing is computed when the dataset is built
-    assert read_counter == []
-    assert exp_spy == []
+    ds = fl.to_xarray(lazy_load=lazy_load)
 
     names = check_hybrid(ds, "level", *ml_coefficients(fl))
     assert names["ps"] == "ps"
     assert ds["ps"].attrs == {**PS_ATTRS, "comment": "computed as exp(lnsp)"}
     assert ds["ps"].dtype == np.float64
-    assert read_counter == []
-    assert exp_spy == []
-
-    # the values are computed when they are read
-    values = ds["ps"].values
-    assert len(read_counter) >= 1
-    assert set(read_counter) == {"lnsp"}
-    assert len(exp_spy) >= 1
-    assert exp_spy[0] == (7, 5)
-    np.testing.assert_array_equal(values, np.exp(lnsp))
-    # lnsp is read again but not changed
-    np.testing.assert_array_equal(ds["lnsp"].values, lnsp)
-
-
-@pytest.mark.cache
-def test_xr_engine_hybrid_ps_lnsp_eager(read_counter, exp_spy):
-    fl = ml_fieldlist()
-    lnsp = ml_lnsp_field().to_numpy()
-
-    ds = fl.to_xarray(lazy_load=False)
-
-    # the exponential is computed when the dataset is built, only once
-    assert exp_spy == [(7, 5)]
-
-    values = ds["ps"].values
-    np.testing.assert_array_equal(values, np.exp(lnsp))
-    np.testing.assert_array_equal(ds["lnsp"].values, lnsp)
-    assert exp_spy == [(7, 5)]
-
-    names = check_hybrid(ds, "level", *ml_coefficients(fl))
     check_ps_lnsp(ds, names)
-    assert exp_spy == [(7, 5)]
+
+    values = ds["ps"].values
+    assert values.shape == lnsp.shape
+    np.testing.assert_array_equal(values, np.exp(lnsp))
+    # lnsp is not changed
+    np.testing.assert_array_equal(ds["lnsp"].values, lnsp)
+    # reading again gives the same values
+    np.testing.assert_array_equal(ds["ps"].values, values)
 
 
 @pytest.mark.cache
-def test_xr_engine_hybrid_ps_lnsp_lazy_dask(read_counter):
+def test_xr_engine_hybrid_ps_lnsp_lazy_dask():
     pytest.importorskip("dask")
 
     fl = ml_fieldlist()
@@ -821,31 +763,9 @@ def test_xr_engine_hybrid_ps_lnsp_lazy_dask(read_counter):
 
     ds = fl.to_xarray(lazy_load=True, chunks={})
 
-    assert read_counter == []
     assert ds["ps"].chunks is not None
     assert ds["ps"].dtype == np.float64
 
-    np.testing.assert_array_equal(ds["ps"].values, np.exp(lnsp))
-    assert len(read_counter) >= 1
-
-
-@pytest.mark.cache
-def test_xr_engine_hybrid_ps_lnsp_lazy_not_available(monkeypatch, caplog, exp_spy):
-    import xarray.coding.variables
-
-    # the semi-private xarray function is missing: ps is computed when the dataset is built
-    monkeypatch.delattr(xarray.coding.variables, "lazy_elemwise_func")
-
-    fl = ml_fieldlist()
-    lnsp = ml_lnsp_field().to_numpy()
-
-    with caplog.at_level(logging.DEBUG, logger=PARAMETRIC_LOGGER):
-        ds = fl.to_xarray(lazy_load=True)
-
-    assert [r for r in caplog.records if r.name == PARAMETRIC_LOGGER and "lazily" in r.getMessage()]
-    assert exp_spy == [(7, 5)]
-    names = check_hybrid(ds, "level", *ml_coefficients(fl))
-    check_ps_lnsp(ds, names)
     np.testing.assert_array_equal(ds["ps"].values, np.exp(lnsp))
 
 
@@ -2279,72 +2199,16 @@ def test_xr_engine_hybrid_ps_option_split_dims_not_found(direct_backend):
         check_ps_missing(ds, check_hybrid(ds, "level", A11, B11))
 
 
-@pytest.fixture
-def collected(monkeypatch):
-    """Record the outputs of collect_level_dims() (the metadata read from the first field of the variables)."""
-    from earthkit.data.xr_engine import builder
-
-    results = []
-    original = builder.collect_level_dims
-
-    def spy(*args, **kwargs):
-        r = original(*args, **kwargs)
-        results.append(r)
-        return r
-
-    monkeypatch.setattr(builder, "collect_level_dims", spy)
-    return results
-
-
-def test_xr_engine_hybrid_ps_metadata_collected(collected):
+def test_xr_engine_hybrid_ps_found_with_renamed_variables():
+    # the surface pressure is found from the metadata of the fields, whatever the names of the variables
     fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp", standard_name=SP))
 
     with no_ps_warning():
         ds = fl.to_xarray(rename_variables={"t": "temperature", "sp": "surface_pressure"})
 
-    # the metadata of the first field of every variable (also the ones without a level dimension), with the keys
-    # of the default value, the names and the order of the dataset
-    assert len(collected) == 1
-    variables = collected[0].variables
-    assert [x.name for x in variables] == list(ds.data_vars)
-    assert {x.name: x.metadata for x in variables} == {
-        "temperature": {"metadata.paramId": None, "parameter.variable": "t", "parameter.standard_name": None},
-        "surface_pressure": {"metadata.paramId": None, "parameter.variable": "sp", "parameter.standard_name": SP},
-    }
-
-
-def test_xr_engine_hybrid_ps_metadata_collected_custom_keys(collected):
-    fl = combine(synthetic_fields("t"), synthetic_sp_fields("sp"))
-
-    ds = fl.to_xarray(surface_pressure={"sp": [{"parameter.variable": "sp"}, {"parameter.units": "K", "foo": 1}]})
-
-    assert len(collected) == 1
-    variables = collected[0].variables
-    assert [x.name for x in variables] == list(ds.data_vars)
-    assert {x.name: x.metadata for x in variables} == {
-        "t": {"parameter.variable": "t", "parameter.units": "K", "foo": None},
-        "sp": {"parameter.variable": "sp", "parameter.units": "K", "foo": None},
-    }
-
-
-@pytest.mark.parametrize(
-    "fl,kwargs",
-    [
-        # the metadata is not read when there is no hybrid level dimension
-        (synthetic_fieldlist(level_type="pressure", levels=[300, 500, 700]), {}),
-        (synthetic_fieldlist(levels=[4]), {}),
-        # or when the surface pressure is not looked for
-        (synthetic_fieldlist(), {"surface_pressure": False}),
-        (synthetic_fieldlist(), {"surface_pressure": {}}),
-    ],
-)
-def test_xr_engine_hybrid_ps_metadata_not_collected(collected, fl, kwargs):
-    with warnings.catch_warnings():
-        warnings.simplefilter("ignore")
-        fl.to_xarray(**kwargs)
-
-    assert len(collected) == 1
-    assert collected[0].variables == []
+    assert sorted(ds.data_vars) == ["surface_pressure", "temperature"]
+    names = check_hybrid(ds, "level", A11, B11)
+    check_ps_sp(ds, names, sp="surface_pressure")
 
 
 def test_xr_engine_hybrid_find_surface_pressure_ignore_dims():

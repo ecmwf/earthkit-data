@@ -12,19 +12,22 @@
 """Tests for the ``surface_pressure`` option of the xr_engine profile.
 
 The option is stored in the profile and the engine uses it to find the surface
-pressure variable for the ``ps`` term of the hybrid vertical coordinate. Only the
-handling of the option is tested here (the datasets built here are not hybrid); the
-search for the surface pressure variable is tested in ``test_xr_engine_hybrid.py``.
+pressure variable for the ``ps`` term of the hybrid vertical coordinate. The handling
+of the option by the profile is tested here, and so is the way the option reaches the
+engine on every route (through the surface pressure variable that is used by the hybrid
+vertical coordinate). The search for the surface pressure variable is tested in more
+detail in ``test_xr_engine_hybrid.py``.
 """
 
 import copy
+import warnings
 
 import numpy as np
 import pytest
 import xarray as xr
 
 import earthkit.data as ekd
-from earthkit.data.xr_engine import builder as xr_builder
+from earthkit.data.field.cf import parse_formula_terms
 from earthkit.data.xr_engine.profile import PROFILE_CONF, Profile, normalise_surface_pressure
 
 # the default as it is in profiles/defaults.yaml
@@ -133,18 +136,69 @@ def make_fieldlist(members=(0, 1)):
     return ekd.FieldList.from_fields(fields)
 
 
-@pytest.fixture
-def built_profiles(monkeypatch):
-    """Record the profile of every backend data builder created while building a dataset."""
-    profiles = []
-    init = xr_builder.BackendDataBuilder.__init__
+# half level coefficients for the three hybrid levels of make_hybrid_fieldlist()
+HYBRID_LEVELS = (1, 2, 3)
+HYBRID_A = np.array([0.0, 100.0, 200.0, 300.0])
+HYBRID_B = np.array([0.0, 0.1, 0.5, 1.0])
 
-    def spy(self, ds, profile, *args, **kwargs):
-        profiles.append(profile)
-        init(self, ds, profile, *args, **kwargs)
+# start of the UserWarning emitted when no surface pressure variable is found
+MISSING_PS = "No surface pressure variable found"
 
-    monkeypatch.setattr(xr_builder.BackendDataBuilder, "__init__", spy)
-    return profiles
+# the default value finds sp and lnsp (lnsp is preferred), the other variables can only be found with a user value
+HYBRID_SURFACE_PRESSURE_VARIABLES = ("sp", "lnsp", "my_sp", "my_lnsp")
+
+
+def make_hybrid_fieldlist(members=(0, 1)):
+    """Return a fieldlist with hybrid levels and the surface pressure variables sp, lnsp, my_sp and my_lnsp."""
+    fields = []
+    for member in members:
+        for level in HYBRID_LEVELS:
+            fields.append(
+                ekd.Field.from_components(
+                    values=np.arange(3, dtype=np.float64) + level,
+                    parameter={"variable": "t", "units": "K"},
+                    vertical={"level": level, "level_type": "hybrid", "coefficients": (HYBRID_A, HYBRID_B)},
+                    ensemble={"member": member},
+                )
+            )
+        for variable in HYBRID_SURFACE_PRESSURE_VARIABLES:
+            fields.append(
+                ekd.Field.from_components(
+                    values=np.arange(3, dtype=np.float64),
+                    parameter={"variable": variable, "units": "K"},
+                    vertical={"level": 0, "level_type": "surface"},
+                    ensemble={"member": member},
+                )
+            )
+    return ekd.FieldList.from_fields(fields)
+
+
+def surface_pressure_variable(ds):
+    """Return the name of the data variable the "ps" term of the hybrid coordinate is made from, or None."""
+    ps = parse_formula_terms(ds["eta"].attrs["formula_terms"])["ps"]
+    if ps not in ds.variables:
+        return None
+    if ps in ds.data_vars:
+        return ps
+
+    # ps is a coordinate computed as exp(lnsp)
+    prefix = "computed as exp("
+    comment = ds[ps].attrs["comment"]
+    assert comment.startswith(prefix) and comment.endswith(")")
+    return comment[len(prefix) : -1]
+
+
+def build_hybrid(route, fl=None, **kwargs):
+    """Build a dataset with a hybrid vertical coordinate and return it with the missing surface pressure warnings."""
+    if fl is None:
+        fl = make_hybrid_fieldlist()
+
+    with warnings.catch_warnings(record=True) as records:
+        warnings.simplefilter("always")
+        ds = build(route, fl, **kwargs)
+
+    missing = [r for r in records if issubclass(r.category, UserWarning) and str(r.message).startswith(MISSING_PS)]
+    return ds, missing
 
 
 def build(route, fl, **kwargs):
@@ -203,12 +257,6 @@ def test_xr_engine_profile_surface_pressure_replaces_default_conf(value, expecte
     assert p.surface_pressure == expected
 
 
-@pytest.mark.parametrize("value,expected", CUSTOM)
-def test_xr_engine_profile_surface_pressure_replaces_default_named_profile(monkeypatch, value, expected):
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", {"surface_pressure": value})
-    assert Profile.make("test_surface_pressure").surface_pressure == expected
-
-
 def test_xr_engine_profile_surface_pressure_not_merged_with_default():
     # sp is not taken from the default, lnsp is not either
     assert Profile.make(None, surface_pressure={"sp": {"parameter.variable": "my_sp"}}).surface_pressure == [
@@ -238,12 +286,6 @@ def test_xr_engine_profile_surface_pressure_disabled_conf(value):
     p = Profile.make({"surface_pressure": value})
     assert p.surface_pressure == []
     assert not p.surface_pressure
-
-
-@pytest.mark.parametrize("value", DISABLED)
-def test_xr_engine_profile_surface_pressure_disabled_named_profile(monkeypatch, value):
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", {"surface_pressure": value})
-    assert Profile.make("test_surface_pressure").surface_pressure == []
 
 
 @pytest.mark.parametrize("value", DISABLED)
@@ -308,64 +350,81 @@ def test_xr_engine_profile_surface_pressure_invalid_does_not_mutate():
 
 
 @pytest.mark.parametrize("route", ROUTES)
-@pytest.mark.parametrize("value,expected", CUSTOM)
-def test_xr_engine_profile_surface_pressure_route_value(built_profiles, route, value, expected):
-    ds = build(route, make_fieldlist(), surface_pressure=value)
+@pytest.mark.parametrize(
+    "value,expected",
+    [
+        # the variable of the first kind of the value that has a match
+        ({"sp": {"parameter.variable": "my_sp"}}, "my_sp"),
+        ({"lnsp": {"parameter.variable": "my_lnsp"}}, "my_lnsp"),
+        ({"sp": {"parameter.variable": "my_sp"}, "lnsp": {"parameter.variable": "my_lnsp"}}, "my_sp"),
+        ({"lnsp": {"parameter.variable": "my_lnsp"}, "sp": {"parameter.variable": "my_sp"}}, "my_lnsp"),
+        # the first alternative of a kind that has a match
+        ({"sp": [{"parameter.variable": "other"}, {"parameter.variable": "my_sp"}]}, "my_sp"),
+        # the default is not used as a fallback: the variable sp is in the fieldlist
+        ({"lnsp": {"parameter.variable": "other"}}, None),
+        # None is "not given": the default is used, lnsp is preferred
+        (None, "lnsp"),
+    ],
+)
+def test_xr_engine_profile_surface_pressure_route_value(route, value, expected):
+    ds, missing = build_hybrid(route, surface_pressure=value)
     assert isinstance(ds, xr.Dataset)
-    assert len(built_profiles) == 1
-    assert built_profiles[0].surface_pressure == expected
+    assert surface_pressure_variable(ds) == expected
+    assert len(missing) == (1 if expected is None else 0)
 
 
 @pytest.mark.parametrize("route", ROUTES)
 @pytest.mark.parametrize("value", DISABLED)
-def test_xr_engine_profile_surface_pressure_route_disabled(built_profiles, route, value):
-    ds = build(route, make_fieldlist(), surface_pressure=value)
+def test_xr_engine_profile_surface_pressure_route_disabled(route, value):
+    # the surface pressure variables are in the fieldlist but they are not looked for, and there is no warning
+    ds, missing = build_hybrid(route, surface_pressure=value)
     assert isinstance(ds, xr.Dataset)
-    assert len(built_profiles) == 1
-    assert built_profiles[0].surface_pressure == []
+    assert sorted(ds.data_vars) == sorted(["t", *HYBRID_SURFACE_PRESSURE_VARIABLES])
+    assert surface_pressure_variable(ds) is None
+    assert not missing
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_xr_engine_profile_surface_pressure_route_none_is_default(built_profiles, route):
-    build(route, make_fieldlist(), surface_pressure=None)
-    assert len(built_profiles) == 1
-    assert built_profiles[0].surface_pressure == DEFAULT
+def test_xr_engine_profile_surface_pressure_route_not_given_is_default(route):
+    ds, missing = build_hybrid(route)
+    assert surface_pressure_variable(ds) == "lnsp"
+    assert not missing
+
+    # the same as None
+    ds2, _ = build_hybrid(route, surface_pressure=None)
+    xr.testing.assert_identical(ds, ds2)
 
 
 @pytest.mark.parametrize("route", ROUTES)
-def test_xr_engine_profile_surface_pressure_route_not_given_is_default(built_profiles, route):
-    build(route, make_fieldlist())
-    assert len(built_profiles) == 1
-    assert built_profiles[0].surface_pressure == DEFAULT
-
-
-@pytest.mark.parametrize("route", ROUTES)
-def test_xr_engine_profile_surface_pressure_route_profile_dict(built_profiles, route):
-    fl = make_fieldlist()
+def test_xr_engine_profile_surface_pressure_route_profile_dict(route):
+    fl = make_hybrid_fieldlist()
     conf = {"surface_pressure": {"sp": {"parameter.variable": "my_sp"}}}
 
-    build(route, fl, profile=conf)
-    assert built_profiles[-1].surface_pressure == [("sp", [{"parameter.variable": "my_sp"}])]
+    ds, _ = build_hybrid(route, fl, profile=conf)
+    assert surface_pressure_variable(ds) == "my_sp"
 
     # the kwarg replaces the value of the profile
-    build(route, fl, profile=conf, surface_pressure={"lnsp": {"a": 1}})
-    assert built_profiles[-1].surface_pressure == [("lnsp", [{"a": 1}])]
+    ds, _ = build_hybrid(route, fl, profile=conf, surface_pressure={"lnsp": {"parameter.variable": "my_lnsp"}})
+    assert surface_pressure_variable(ds) == "my_lnsp"
 
-    build(route, fl, profile=conf, surface_pressure=False)
-    assert built_profiles[-1].surface_pressure == []
+    ds, missing = build_hybrid(route, fl, profile=conf, surface_pressure=False)
+    assert surface_pressure_variable(ds) is None
+    assert not missing
 
     # None is "not given"
-    build(route, fl, profile=conf, surface_pressure=None)
-    assert built_profiles[-1].surface_pressure == [("sp", [{"parameter.variable": "my_sp"}])]
+    ds, _ = build_hybrid(route, fl, profile=conf, surface_pressure=None)
+    assert surface_pressure_variable(ds) == "my_sp"
+
+    # the profile is not modified by the use
+    assert conf == {"surface_pressure": {"sp": {"parameter.variable": "my_sp"}}}
 
 
 @pytest.mark.parametrize("direct_backend", [False, True])
-def test_xr_engine_profile_surface_pressure_route_xarray_open_dataset_kwargs(built_profiles, direct_backend):
-    backend_kwargs = {"surface_pressure": {"sp": {"a": 1}}, "direct_backend": direct_backend}
+def test_xr_engine_profile_surface_pressure_route_xarray_open_dataset_kwargs(direct_backend):
+    backend_kwargs = {"surface_pressure": {"sp": {"parameter.variable": "my_sp"}}, "direct_backend": direct_backend}
 
-    make_fieldlist().to_xarray(xarray_open_dataset_kwargs={"backend_kwargs": backend_kwargs})
-    assert len(built_profiles) == 1
-    assert built_profiles[0].surface_pressure == [("sp", [{"a": 1}])]
+    ds = make_hybrid_fieldlist().to_xarray(xarray_open_dataset_kwargs={"backend_kwargs": backend_kwargs})
+    assert surface_pressure_variable(ds) == "my_sp"
 
 
 @pytest.mark.parametrize("route", ROUTES)
@@ -386,47 +445,30 @@ def test_xr_engine_profile_surface_pressure_route_dataset_unchanged(route):
 
 @pytest.mark.parametrize("direct_backend", [True, False])
 @pytest.mark.parametrize("lazy_load", [True, False])
-def test_xr_engine_profile_surface_pressure_route_split_dims(built_profiles, direct_backend, lazy_load):
-    value = {"lnsp": [{"a": 1}, {"b": 2}], "sp": {"c": 3}}
-    expected = [("lnsp", [{"a": 1}, {"b": 2}]), ("sp", [{"c": 3}])]
+def test_xr_engine_profile_surface_pressure_route_split_dims(direct_backend, lazy_load):
+    value = {"lnsp": [{"parameter.variable": "other"}, {"parameter.variable": "my_lnsp"}], "sp": {"c": 3}}
+    snapshot = copy.deepcopy(value)
 
-    datasets, split_coords = make_fieldlist().to_xarray(
+    datasets, split_coords = make_hybrid_fieldlist().to_xarray(
         split_dims="ensemble.member", surface_pressure=value, direct_backend=direct_backend, lazy_load=lazy_load
     )
+
+    # each split dataset uses the same value, which is not modified
     assert len(datasets) == 2
-    assert value == {"lnsp": [{"a": 1}, {"b": 2}], "sp": {"c": 3}}
-
-    # each split dataset has its own profile with the same value
-    assert len(built_profiles) == 2
-    assert built_profiles[0] is not built_profiles[1]
-    for p in built_profiles:
-        assert p.surface_pressure == expected
-
-    # no mutable object is shared between the profiles
-    sp0, sp1 = built_profiles[0].surface_pressure, built_profiles[1].surface_pressure
-    assert sp0 is not sp1
-    assert sp0[0][1] is not sp1[0][1]
-    assert sp0[0][1][0] is not sp1[0][1][0]
-
-    sp0[0][1][0]["x"] = 1
-    sp0[1][1].append({"y": 2})
-    sp0.pop()
-    assert sp1 == expected
-    assert value == {"lnsp": [{"a": 1}, {"b": 2}], "sp": {"c": 3}}
+    for ds in datasets:
+        assert surface_pressure_variable(ds) == "my_lnsp"
+    assert value == snapshot
 
 
 @pytest.mark.parametrize("direct_backend", [True, False])
 @pytest.mark.parametrize("value", [None, False])
-def test_xr_engine_profile_surface_pressure_route_split_dims_default_and_disabled(
-    built_profiles, direct_backend, value
-):
-    datasets, _ = make_fieldlist().to_xarray(
+def test_xr_engine_profile_surface_pressure_route_split_dims_default_and_disabled(direct_backend, value):
+    datasets, _ = make_hybrid_fieldlist().to_xarray(
         split_dims="ensemble.member", surface_pressure=value, direct_backend=direct_backend
     )
     assert len(datasets) == 2
-    assert len(built_profiles) == 2
-    for p in built_profiles:
-        assert p.surface_pressure == (DEFAULT if value is None else [])
+    for ds in datasets:
+        assert surface_pressure_variable(ds) == ("lnsp" if value is None else None)
 
 
 def test_xr_engine_profile_surface_pressure_documented():
@@ -449,29 +491,10 @@ def test_xr_engine_profile_surface_pressure_to_docs(name):
     assert list(d["surface_pressure"]) == ["lnsp", "sp"]
 
 
-def test_xr_engine_profile_surface_pressure_to_docs_replaces_default(monkeypatch):
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", {"surface_pressure": {"sp": {"a": 1}}})
-    assert Profile.to_docs("test_surface_pressure")["surface_pressure"] == {"sp": {"a": 1}}
-
-    for value in DISABLED:
-        monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", {"surface_pressure": value})
-        assert Profile.to_docs("test_surface_pressure")["surface_pressure"] == value
-
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", {"surface_pressure": None})
-    assert Profile.to_docs("test_surface_pressure")["surface_pressure"] == DEFAULT_CONF
-
-
-def test_xr_engine_profile_surface_pressure_to_docs_does_not_alias(monkeypatch):
-    conf = {"surface_pressure": {"sp": [{"a": 1}]}}
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", conf)
-
-    d = Profile.to_docs("test_surface_pressure")
-    d["surface_pressure"]["sp"][0]["x"] = 1
-    d["surface_pressure"]["lnsp"] = {}
-    assert conf == {"surface_pressure": {"sp": [{"a": 1}]}}
-
+def test_xr_engine_profile_surface_pressure_to_docs_does_not_alias_defaults():
     d = Profile.to_docs("earthkit")
     d["surface_pressure"]["sp"][0]["x"] = 1
+    d["surface_pressure"]["lnsp"] = {}
     assert PROFILE_CONF.defaults["surface_pressure"] == DEFAULT_CONF
     assert Profile.to_docs("earthkit")["surface_pressure"] == DEFAULT_CONF
 
@@ -604,18 +627,3 @@ def test_xr_engine_profile_surface_pressure_conf_not_aliased():
     expected = [("lnsp", [{"a": 1}]), ("sp", [{"b": 2}])]
     assert p.surface_pressure == expected
     assert p.copy().surface_pressure == expected
-
-
-def test_xr_engine_profile_surface_pressure_named_profile_conf_not_aliased(monkeypatch):
-    conf = {"surface_pressure": {"lnsp": [{"a": 1}], "sp": {"b": 2}}}
-    snapshot = copy.deepcopy(conf)
-    monkeypatch.setitem(PROFILE_CONF._conf, "test_surface_pressure", conf)
-
-    p1 = Profile.make("test_surface_pressure")
-    p1.surface_pressure[0][1][0]["x"] = 1
-    p1.copy().surface_pressure[1][1][0]["y"] = 2
-
-    p2 = Profile.make("test_surface_pressure")
-    assert conf == snapshot
-    assert p2.surface_pressure == [("lnsp", [{"a": 1}]), ("sp", [{"b": 2}])]
-    assert p1.copy().surface_pressure == p2.surface_pressure

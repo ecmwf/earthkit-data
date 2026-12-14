@@ -254,10 +254,22 @@ def merge_parametric_vertical(target, encoded, level_dim, *, coord_name="eta", p
         if name != level_dim and name not in final:
             add(name)
 
-    # 5. attributes of the level dimension coordinate
+    # 5. attributes of the level dimension coordinate: the existing ones first, then those of the encoded
+    # coordinate. The level coordinate of the copy is replaced by a new variable holding new attrs and encoding
+    # dicts (the position in the dataset is kept), so no attribute of ``target`` is updated in place, whatever
+    # xarray shares between a variable and its shallow copy.
+    level_var = target.variables[level_dim]
+    new_level = xr.Variable(
+        level_var.dims,
+        level_var.data,
+        {**level_var.attrs, **encoded.variables[level_dim].attrs},
+        dict(level_var.encoding),
+    )
     result = target.copy(deep=False)
-    level_var = result.variables[level_dim]
-    level_var.attrs.update(encoded.variables[level_dim].attrs)
+    result.update({level_dim: new_level})
+    if level_dim not in target.xindexes:
+        # assigning a dimension coordinate creates a default index
+        result = result.drop_indexes(level_dim)
 
     if added:
         result = result.assign_coords(added)

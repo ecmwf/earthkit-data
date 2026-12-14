@@ -721,10 +721,27 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         ``encoding`` of the variables, where :func:`xarray.decode_cf` and :func:`xarray.open_dataset`
         with ``decode_coords="all"`` move them.
 
-        If the coordinate has a ``bounds`` attribute, the bounds variable must have its own
-        ``formula_terms`` with the same ``ps`` and ``p0`` as the coordinate and refer to 2D term
-        variables with a dimension of size 2. If the bounds variable has no ``formula_terms`` (or does not exist)
-        the object is created without bounds and a warning is logged.
+        The bounds are read when the coordinate has a ``bounds`` attribute (CF section 7.1.4), by one of the two
+        methods of the CF conventions:
+
+        - the bounds variable has its own ``formula_terms`` (required by CF since version 1.7) with the same ``ps``
+          and ``p0`` as the coordinate, referring to 2D term variables with a dimension of size 2
+        - the bounds variable has no ``formula_terms`` (datasets before CF 1.7): the term variables of the
+          coordinate have a ``bounds`` attribute that gives their 2D bounds variables, for ``ap`` or ``a``, and ``b``
+          (the terms omitted in ``formula_terms`` are zero, also in the bounds). A bounds variable of a term that has no
+          units has the units of the term variable. The level bounds variable is only validated.
+
+        When both are present, the ``formula_terms`` of the bounds variable are used and a warning is logged
+        for each term variable whose ``bounds`` attribute (when it is a string) differs from them (CF requires
+        them to be consistent). If the bounds variable does not exist, or has no ``formula_terms`` and a vertical
+        term variable has no (string) ``bounds`` attribute, the object is created without bounds and a warning
+        is logged.
+
+        The second method is optional and only for legacy datasets, so it never makes the decode fail: if any
+        of its variables is invalid (missing, wrong dimensions or shape, non-finite values, wrong units, a
+        layout that does not fit a scalar coordinate, an invalid level bounds variable, ...) the object is created
+        without bounds and a warning that gives the reason is logged. The errors of the first method are
+        raised (see below).
 
         The coordinate is 1D (``n`` levels) or scalar. A scalar coordinate (e.g. after selecting one level
         with :meth:`xarray.Dataset.isel`) is read as one level: ``n`` is 1, so the arrays have shape ``(1,)``
@@ -764,9 +781,10 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         ValueError
             If the coordinate is not found, is not 1D or scalar or has no valid ``formula_terms``, a term
             variable is missing, has invalid dimensions, shape or units, both ``a`` and ``ap`` are
-            specified, the ``ps``/``p0`` terms of the bounds differ from those of the coordinate, the
-            level bounds variable is not a finite numeric array of shape ``(n, 2)`` (``(2,)`` for a scalar
-            coordinate) or the ``positive`` attribute is neither "down" nor "up".
+            specified, the ``ps``/``p0`` terms of the bounds differ from those of the coordinate, with the
+            first method a bounds term variable is missing or invalid or the level bounds variable is not a
+            finite numeric array of shape ``(n, 2)`` (``(2,)`` for a scalar coordinate), or the ``positive``
+            attribute is neither "down" nor "up".
         """
         from .formula_terms import parse_formula_terms
 
@@ -800,15 +818,19 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
 
         ap_bnds = b_bnds = None
         bnds_name = get_cf_attribute(coord, "bounds")
+        if bnds_name is not None and not isinstance(bnds_name, str):
+            LOG.warning("The bounds attribute of %r is not a str (%r), bounds are ignored", coord_name, bnds_name)
+            bnds_name = None
         if bnds_name:
+            bterms = inherit = None
             if bnds_name not in ds.variables:
                 LOG.warning("Bounds variable %r of %r not found in dataset, bounds are ignored", bnds_name, coord_name)
             else:
                 bnds_ft = get_cf_attribute(ds.variables[bnds_name], "formula_terms")
                 if bnds_ft is None:
-                    LOG.warning(
-                        "Bounds variable %r of %r has no formula_terms, bounds are ignored", bnds_name, coord_name
-                    )
+                    # second method of CF 7.1.4: the bounds are given by the term variables
+                    bterms = _term_bounds_terms(ds, terms, coord_name, bnds_name)
+                    inherit = terms
                 else:
                     bterms = parse_formula_terms(bnds_ft)
                     _check_terms(bterms, cls.TERMS, bnds_name)
@@ -823,20 +845,21 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
                             raise ValueError(
                                 f"The {what} term is specified for only one of {coord_name!r} and {bnds_name!r}"
                             )
-                    ap_bnds, b_bnds, _ = _decode_terms(ds, bterms, dims, n, True)
+                    _check_term_bounds_attributes(ds, terms, bterms, coord_name, bnds_name)
 
-                    # the level bounds variable is only validated, the vertex order is decided per cell
-                    # from the pressures at a standard surface pressure (not from the eta values, which
-                    # need not be monotonic)
-                    _read_level_bounds(ds, bnds_name, dims, n)
-                    p_bnds = ap_bnds + b_bnds * _VERTEX_ORDER_PS
-                    if positive == "down":
-                        swap = (p_bnds[:, 0] > p_bnds[:, 1])[:, None]
-                    else:
-                        swap = (p_bnds[:, 0] < p_bnds[:, 1])[:, None]
-                    if swap.any():
-                        ap_bnds = np.where(swap, ap_bnds[:, ::-1], ap_bnds)
-                        b_bnds = np.where(swap, b_bnds[:, ::-1], b_bnds)
+            if bterms is not None and inherit is None:
+                ap_bnds, b_bnds = _decode_bounds(ds, bterms, bnds_name, dims, n, positive)
+            elif bterms is not None:
+                # second method: it is optional (legacy datasets), so a problem with it must not fail the decode
+                try:
+                    ap_bnds, b_bnds = _decode_bounds(ds, bterms, bnds_name, dims, n, positive, inherit)
+                except ValueError as e:
+                    LOG.warning(
+                        "Invalid bounds given by the bounds attribute of the formula term variables of %r, "
+                        "bounds are ignored: %s",
+                        coord_name,
+                        e,
+                    )
 
         if p0 is not None:
             kwargs = {"p0": p0}
@@ -872,15 +895,99 @@ def _check_terms(terms, valid, name):
         raise ValueError(f"formula_terms of {name!r} must not contain both 'a' and 'ap'")
 
 
+def _term_bounds_terms(ds, terms, coord_name, bnds_name):
+    """Return the formula terms of the bounds from the ``bounds`` attributes of the term variables, or None.
+
+    This is the second method of CF 7.1.4, for a level bounds variable without ``formula_terms``: the variable of each
+    vertical term (``ap`` or ``a``, and ``b``) of the coordinate has a ``bounds`` attribute that gives the variable
+    with the term at the vertices of the cells. The ``p0`` term is the same as for the coordinate. If a vertical term
+    variable has no bounds (or there is no vertical term) a warning is logged and None is returned.
+    """
+    bterms = {t: terms[t] for t in ("p0",) if t in terms}
+    vertical = [t for t in ("ap", "a", "b") if t in terms]
+    missing = []
+    for t in vertical:
+        bounds = get_cf_attribute(ds.variables[terms[t]], "bounds")
+        if isinstance(bounds, str) and bounds:
+            bterms[t] = bounds
+        else:
+            missing.append(terms[t])
+
+    if missing or not vertical:
+        LOG.warning(
+            "Bounds variable %r of %r has no formula_terms and the formula term variables %s have no bounds attribute, "
+            "bounds are ignored",
+            bnds_name,
+            coord_name,
+            missing or list(terms.values()),
+        )
+        return None
+    return bterms
+
+
+def _decode_bounds(ds, bterms, bnds_name, dims, n, positive, parents=None):
+    """Return ``(ap_bnds, b_bnds)`` of shape ``(n, 2)`` from the formula terms ``bterms`` of the bounds.
+
+    The level bounds variable ``bnds_name`` is validated and the two vertices of each cell are put in level order.
+    ``parents`` is described in :func:`_decode_terms`. Raises ValueError if a variable is invalid.
+    """
+    # Every failure here must be a ValueError: for the second CF method (legacy datasets) from_xarray catches
+    # only ValueError to ignore invalid bounds without failing the decode. The helpers below (_decode_terms,
+    # _read_level_bounds and the readers they call) raise ValueError only; keep it so when changing them.
+    ap_bnds, b_bnds, _ = _decode_terms(ds, bterms, dims, n, True, parents)
+
+    # the level bounds variable is only validated, the vertex order is decided per cell
+    # from the pressures at a standard surface pressure (not from the eta values, which
+    # need not be monotonic)
+    _read_level_bounds(ds, bnds_name, dims, n)
+    p_bnds = ap_bnds + b_bnds * _VERTEX_ORDER_PS
+    if positive == "down":
+        swap = (p_bnds[:, 0] > p_bnds[:, 1])[:, None]
+    else:
+        swap = (p_bnds[:, 0] < p_bnds[:, 1])[:, None]
+    if swap.any():
+        ap_bnds = np.where(swap, ap_bnds[:, ::-1], ap_bnds)
+        b_bnds = np.where(swap, b_bnds[:, ::-1], b_bnds)
+    return ap_bnds, b_bnds
+
+
+def _check_term_bounds_attributes(ds, terms, bterms, coord_name, bnds_name):
+    """Log a warning for each term variable whose ``bounds`` attribute differs from the ``formula_terms`` of the bounds.
+
+    CF 7.1.4 says that they must be consistent when both methods are used. The ``formula_terms`` of the level bounds
+    variable (first method) are the ones that are used. A ``bounds`` attribute that is not a string cannot name a
+    variable, it is ignored.
+    """
+    for t in ("ap", "a", "b"):
+        if t in terms and t in bterms:
+            bounds = get_cf_attribute(ds.variables[terms[t]], "bounds")
+            if isinstance(bounds, str) and bounds != bterms[t]:
+                LOG.warning(
+                    "The bounds attribute of %r (%r) differs from the %r term of the bounds variable %r of %r (%r), "
+                    "the latter is used",
+                    terms[t],
+                    bounds,
+                    t,
+                    bnds_name,
+                    coord_name,
+                    bterms[t],
+                )
+
+
 def _get_variable(ds, varname, term):
     if varname not in ds.variables:
         raise ValueError(f"Variable {varname!r} of formula term {term!r} not found in dataset")
     return ds.variables[varname]
 
 
-def _units_factor(var, varname, term, pressure):
-    """Return the factor converting the values of ``var`` to Pa (pressure) or to dimensionless."""
+def _units_factor(var, varname, term, pressure, parent=None):
+    """Return the factor converting the values of ``var`` to Pa (pressure) or to dimensionless.
+
+    A bounds variable without units has those of its ``parent`` variable (CF 7.1).
+    """
     units = var.attrs.get("units")
+    if units is None and parent is not None:
+        units = parent.attrs.get("units")
     if units is not None:
         units = str(units).strip()
 
@@ -954,14 +1061,14 @@ def _read_on_levels(var, varname, term, what, dims, n, bounds):
     return values.reshape((n, 2) if bounds else (n,))
 
 
-def _read_term(ds, varname, term, dims, n, bounds, pressure):
+def _read_term(ds, varname, term, dims, n, bounds, pressure, parent=None):
     """Read a term variable as an array of shape ``(n,)`` or ``(n, 2)`` (bounds), converted to Pa if a pressure.
 
     The layout of the variable is checked against the dimensions ``dims`` of the level coordinate, see
-    :func:`_read_on_levels`.
+    :func:`_read_on_levels`. ``parent`` is the name of the variable that ``varname`` is the bounds of, if any.
     """
     var = _get_variable(ds, varname, term)
-    factor = _units_factor(var, varname, term, pressure)
+    factor = _units_factor(var, varname, term, pressure, ds.variables[parent] if parent else None)
 
     what = f"{'Bounds variable' if bounds else 'Variable'} {varname!r} of formula term {term!r}"
     return _read_on_levels(var, varname, term, what, dims, n, bounds) * factor
@@ -978,20 +1085,23 @@ def _read_p0(ds, varname):
     return value
 
 
-def _decode_terms(ds, terms, dims, n, bounds):
+def _decode_terms(ds, terms, dims, n, bounds, parents=None):
     """Return ``(ap, b, p0)`` from the formula terms. ``p0`` is None when there is no ``p0`` term.
 
     ``ap`` and ``b`` have shape ``(n,)``, or ``(n, 2)`` for the bounds, also when the level coordinate is
-    scalar (``dims == ()``, ``n`` is 1). The omitted terms are zero.
+    scalar (``dims == ()``, ``n`` is 1). The omitted terms are zero. ``parents`` maps the terms of the bounds to the
+    variables that they are the bounds of (the formula terms of the coordinate), they give the units that the bounds
+    variables do not have.
     """
     shape = (n, 2) if bounds else (n,)
+    parents = parents or {}
 
     p0 = _read_p0(ds, terms["p0"]) if "p0" in terms else None
 
     if "ap" in terms:
-        ap = _read_term(ds, terms["ap"], "ap", dims, n, bounds, True)
+        ap = _read_term(ds, terms["ap"], "ap", dims, n, bounds, True, parents.get("ap"))
     elif "a" in terms:
-        a = _read_term(ds, terms["a"], "a", dims, n, bounds, False)
+        a = _read_term(ds, terms["a"], "a", dims, n, bounds, False, parents.get("a"))
         if p0 is None:
             LOG.warning("Formula term 'a' used without 'p0': ap is taken as zero")
             ap = np.zeros(shape)
@@ -1001,7 +1111,7 @@ def _decode_terms(ds, terms, dims, n, bounds):
         ap = np.zeros(shape)
 
     if "b" in terms:
-        b = _read_term(ds, terms["b"], "b", dims, n, bounds, False)
+        b = _read_term(ds, terms["b"], "b", dims, n, bounds, False, parents.get("b"))
     else:
         b = np.zeros(shape)
 

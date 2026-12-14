@@ -128,6 +128,91 @@ def test_cf_merge_target_not_modified(model):
     assert ds["eta"].attrs["formula_terms"]
 
 
+@pytest.mark.parametrize("func", ["add", "merge"])
+def test_cf_merge_target_level_attrs_not_shared(model, func):
+    # the attributes of the level coordinate of the caller's dataset are not changed in place and are
+    # not shared with the result
+    target = _target()
+    target["level"].attrs.update({"foo": "bar", "units": "level"})
+    target["level"].encoding["dtype"] = "int32"
+
+    var = target.variables["level"]
+    attrs = var.attrs
+    encoding = var.encoding
+    attrs_ref = dict(attrs)
+    encoding_ref = dict(encoding)
+    ref = target.copy(deep=True)
+
+    if func == "add":
+        ds = add_parametric_vertical(target, model, "level")
+    else:
+        encoded = model.encode(level_dim="level")
+        ds = merge_parametric_vertical(target, encoded, "level")
+        # the encoded dataset is not changed either
+        assert encoded.identical(model.encode(level_dim="level"))
+
+    # the caller's dataset is the same, the very dict objects included
+    assert target.variables["level"] is var
+    assert var.attrs is attrs
+    assert var.encoding is encoding
+    assert attrs == attrs_ref
+    assert list(attrs) == list(attrs_ref)
+    assert encoding == encoding_ref
+    assert target.identical(ref)
+    assert list(target.variables) == list(ref.variables)
+    assert target.attrs == ref.attrs
+
+    # the result has the merged attributes: the existing ones first, then those of the encoded
+    # coordinate, which take precedence
+    assert ds["level"].attrs == {"foo": "bar", **LEVEL_ATTRS}
+    assert list(ds["level"].attrs) == ["foo", "units", "standard_name", "long_name", "positive"]
+    assert ds["level"].encoding == encoding_ref
+    assert ds["level"].dtype == target["level"].dtype
+    np.testing.assert_array_equal(ds["level"].values, target["level"].values)
+
+    # and own dicts
+    assert ds.variables["level"] is not var
+    assert ds["level"].attrs is not attrs
+    assert ds["level"].encoding is not encoding
+
+    # changing the result does not change the caller's dataset
+    ds["level"].attrs["new"] = 1
+    ds["level"].encoding["new"] = 1
+    assert attrs == attrs_ref
+    assert encoding == encoding_ref
+    assert target.identical(ref)
+
+
+def test_cf_merge_target_level_index_and_order(model):
+    # the coordinate order and the index of the level coordinate are kept
+    target = _target()
+    ds = add_parametric_vertical(target, model, "level")
+
+    assert list(ds.variables)[: len(target.variables)] == list(target.variables)
+    assert list(ds.coords)[: len(target.coords)] == list(target.coords)
+    assert list(ds.data_vars) == list(target.data_vars)
+    assert set(ds.xindexes) == set(target.xindexes)
+    assert ds.xindexes["level"].index.equals(target.xindexes["level"].index)
+    assert ds.xindexes["level"] is not target.xindexes["level"]
+    # the index still works
+    assert ds.sel(level=3)["t"].variable.identical(target.sel(level=3)["t"].variable)
+
+
+def test_cf_merge_target_level_without_index(model):
+    # a level coordinate without an index does not get one
+    target = _target().drop_indexes("level")
+    assert "level" not in target.xindexes
+    ref = target.copy(deep=True)
+
+    ds = add_parametric_vertical(target, model, "level")
+
+    assert target.identical(ref)
+    assert "level" not in ds.xindexes
+    assert set(ds.xindexes) == set(target.xindexes)
+    assert ds["level"].attrs == LEVEL_ATTRS
+    assert "level" in ds.coords
+
+
 def test_cf_merge_ps_by_name_only(model):
     # the surface pressure is never added, it is only referred to by name
     ds = add_parametric_vertical(_target(ps=None), model, "level")

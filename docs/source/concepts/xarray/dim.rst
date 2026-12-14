@@ -252,8 +252,7 @@ Surface pressure in the formula
 The pressure on the full levels is ``p = ap + b * ps``. A field knows the A/B coefficients but not the surface pressure, so
 the ``ps`` term of ``formula_terms`` is filled from a surface pressure variable of the dataset. The variable is found with the
 ``surface_pressure`` option, which describes it with conditions on the metadata of the input fields. The search is done in
-the dataset that has been built (after the variables and the dimensions were renamed or dropped), before the coordinates above are added.
-The ``standard_name`` attribute and the names of the data variables of the dataset are not used.
+the dataset that has been built (after the variables and the dimensions were renamed or dropped).
 
 ``surface_pressure`` is a profile key. It can be specified as a keyword argument of ``to_xarray()`` and of
 ``xarray.open_dataset(..., engine="earthkit")``. Its value is a dict with the optional keys
