@@ -266,8 +266,8 @@ class EarthkitBackendEntrypoint(BackendEntrypoint):
 
             A value specified for ``surface_pressure`` replaces the default as a whole, it is not merged
             with it. E.g. ``{"sp": {"parameter.variable": "psurf"}}`` only looks for sp variables
-            called "psurf". Any value that is False when converted to bool (``False``, ``{}`` or ``[]``)
-            disables the search for the surface pressure. When no surface pressure variable is found
+            called "psurf". ``False`` (or an empty dict or list) disables the search for the
+            surface pressure. When no surface pressure variable is found
             (or the search is disabled) the ``ps`` term of the ``formula_terms`` still refers to a variable
             called ``ps`` (or ``ps_1``, etc. when ``ps`` is already used) that is not in the dataset: add
             it yourself (in Pa, with the dimensions of the data without the vertical dimension) to compute the pressure.

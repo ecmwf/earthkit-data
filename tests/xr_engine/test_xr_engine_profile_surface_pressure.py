@@ -11,8 +11,10 @@
 
 """Tests for the ``surface_pressure`` option of the xr_engine profile.
 
-The option is stored in the profile. It is not used by the engine yet, so the
-datasets built here are not hybrid.
+The option is stored in the profile and the engine uses it to find the surface
+pressure variable for the ``ps`` term of the hybrid vertical coordinate. Only the
+handling of the option is tested here (the datasets built here are not hybrid); the
+search for the surface pressure variable is tested in ``test_xr_engine_hybrid.py``.
 """
 
 import copy

@@ -155,7 +155,7 @@ The following example demonstrates the vertical dimensions modes:
 .. _xr_hybrid_level_cf:
 
 Hybrid levels and the CF vertical coordinate
-^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+--------------------------------------------
 
 When the vertical dimension is made of hybrid (model) levels and the fields carry the hybrid
 A/B coefficients (e.g. the ``pv`` array in GRIB), the Xarray dataset also describes the vertical coordinate
@@ -224,9 +224,10 @@ formula and the bounds are added to the dataset as coordinates (not as data vari
        ``formula_terms="ap: ap_bnds b: b_bnds ps: ps p0: p0"``.
    * - ``ps``
      - the dimensions of the main variable except for the level dimension
-     - Surface pressure in Pa (``standard_name="surface_air_pressure"``). It is only added when the
-       variable the surface pressure is found with the ``surface_pressure`` option, see :ref:`xr_hybrid_level_ps`.
-       Otherwise there is no ``ps`` coordinate.
+     - Surface pressure in Pa (``standard_name="surface_air_pressure"``), computed as ``exp(lnsp)``. It is
+       only added when an ``lnsp`` variable is found with the ``surface_pressure`` option, see
+       :ref:`xr_hybrid_level_ps`. When an ``sp`` variable is found instead, the ``ps`` term refers to it
+       and no ``ps`` coordinate is added. When neither is found, there is no ``ps`` coordinate either.
 
 The names above are resolved against the final dataset, after any renaming of the variables and dimensions. When a name is already
 taken, the existing variable is reused if it is identical to the new one, otherwise the new variable is renamed
@@ -242,7 +243,7 @@ The surface pressure follows the same rule (e.g. ``ps_1``), see below.
 .. _xr_hybrid_level_ps:
 
 Surface pressure in the formula
-~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~~
+^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
 
 The pressure on the full levels is ``p = ap + b * ps``. A field knows the A/B coefficients but not the surface pressure, so
 the ``ps`` term of ``formula_terms`` is filled from a surface pressure variable of the dataset. The variable is found with the
@@ -275,8 +276,8 @@ The value of the option is used in the following way:
 
 - A value replaces the default as a whole, it is not merged with it. For example ``{"sp": ...}`` looks only for an ``sp`` variable and
   ``lnsp`` is not looked for any more.
-- ``False`` or ``{}`` disable the search: the ``ps`` formula term refers to a variable that is not in the dataset (see below) and
-  no warning is emitted.
+- ``False`` (or an empty dict or list) disables the search: the ``ps`` formula term refers to a variable that is not in the dataset
+  (see below) and no warning is emitted.
 - ``None``, or not specifying the option, means the default value.
 - An invalid value (e.g. a key other than ``"lnsp"`` and ``"sp"``, or a condition that is not a non-empty dict with ``str`` keys)
   raises a ``ValueError``.
@@ -333,7 +334,7 @@ both for the coordinate and for the term.
 
 When there is no matching variable, no ``ps`` variable is created. The ``ps`` term then refers to a variable that is not in the dataset, so the
 parametric coordinate is not fully CF-compliant, and a ``UserWarning`` that mentions the ``surface_pressure`` option is emitted for each hybrid level dimension.
-No warning is emitted when the search is disabled (``surface_pressure=False``, ``{}`` or ``[]``), the ``ps`` term is the same as when no variable matches.
+When the search is disabled (``False`` or an empty dict or list), no warning is emitted and the ``ps`` term is the same as when no variable matches.
 
 In both cases the ``formula_terms`` of ``eta`` (and of ``eta_bnds``) still contain ``ps: ps`` (``ps: ps_1``, etc. when the name ``ps`` is already
 used), but there is no variable with that name in the dataset, so the pressure cannot be computed from the dataset as it is.
@@ -345,13 +346,14 @@ In the following example ``fl`` is a fieldlist of hybrid level fields without th
 .. code-block:: python
 
     import numpy as np
-    from earthkit.data.field.cf import parse_formula_terms
 
     # the data has no surface pressure variable: do not look for it (no UserWarning)
     ds = fl.to_xarray(surface_pressure=False)
 
     # the name the ps term refers to: "ps", or "ps_1", ... when "ps" is already used
-    ps_name = parse_formula_terms(ds["eta"].attrs["formula_terms"])["ps"]
+    # (formula_terms is a string like "ap: ap b: b ps: ps p0: p0")
+    terms = ds["eta"].attrs["formula_terms"].split()
+    ps_name = terms[terms.index("ps:") + 1]
 
     # the surface pressure in Pa on the horizontal grid of the data
     sp = np.exp(fl_lnsp.to_xarray()["lnsp"])

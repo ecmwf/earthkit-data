@@ -470,7 +470,9 @@ The following rules apply to both:
   this means that ``vertical.level`` is an integer, not the dimensionless value of the coordinate. When the model level numbers cannot be
   determined (e.g. a subset of the model levels without a ``model_level_number`` coordinate), ``vertical.level`` is
   the value of the coordinate, and the level type is still ``"hybrid"``.
-- When the ``formula_terms`` have no ``p0`` term, ``p0`` is taken as 100000 Pa.
+- When the ``formula_terms`` have no ``p0`` term, ``p0`` is taken as 100000 Pa (the CMIP convention), unless the
+  formula uses the ``a`` term. If the formula uses the ``a`` term (``ap = a * p0``), the reference pressure is
+  unknown: ``ap`` is taken as zero, ``p0`` is 0 and a warning is logged.
 - ``vertical.coefficients()`` returns the half-level ``(A, B)`` (as a ``ParametricVertical``) only when
   the whole model is present, i.e. all levels 1..N with bounds. Otherwise it is ``None``, e.g. for a
   subset of levels written by ``to_xarray()`` such as model levels with gaps: 1, 5, ..., 137.

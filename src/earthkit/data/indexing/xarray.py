@@ -255,8 +255,8 @@ class XarrayMixIn:
 
                 A value specified for ``surface_pressure`` replaces the default as a whole, it is not merged
                 with it. E.g. ``{"sp": {"parameter.variable": "psurf"}}`` only looks for sp variables
-                called "psurf". Any value that is False when converted to bool (``False``, ``{}`` or ``[]``)
-                disables the search for the surface pressure.
+                called "psurf". ``False`` (or an empty dict or list) disables the search for the
+                surface pressure.
             * squeeze: bool, None
                 Remove dimensions which have only one valid value. Not applies to dimensions in
                 ``ensure_dims``. Its default value (None) expands
