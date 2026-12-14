@@ -10,6 +10,7 @@
 """In-memory model of the CF ``atmosphere_hybrid_sigma_pressure_coordinate``."""
 
 import logging
+import warnings
 
 import numpy as np
 
@@ -136,7 +137,8 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         :meth:`encode` then raises ValueError, as it requires a positive ``p0``.
     ps_name: str or None
         Name of the surface pressure variable. None means it is not known (e.g. a dataset
-        without a ``ps`` formula term).
+        without a ``ps`` formula term). :meth:`encode` then leaves out the ``ps`` term, which CF takes
+        as zero, and issues a warning unless ``names={"ps": None}`` is given.
     positive: str
         Direction in which the level numbers increase: "down" (level 1 at the top, the default) or "up"
         (level 1 at the bottom). Case-insensitive.
@@ -496,9 +498,17 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             Name of the level dimension and of the level number coordinate variable.
         names: dict, optional
             Overrides the default names. The valid keys and their defaults are: "ap" (``"ap"``),
-            "b" (``"b"``), "ap_bnds" (``"ap_bnds"``), "b_bnds" (``"b_bnds"``), "ps" (:attr:`ps_name`,
-            None: no ``ps`` term is written), "p0" (``"p0"``), "eta" (``"eta"``), "eta_bnds"
-            (``"eta_bnds"``) and "bnds" (``"bnds"``, bounds dimension).
+            "b" (``"b"``), "ap_bnds" (``"ap_bnds"``), "b_bnds" (``"b_bnds"``), "ps" (:attr:`ps_name`),
+            "p0" (``"p0"``), "eta" (``"eta"``), "eta_bnds" (``"eta_bnds"``) and "bnds" (``"bnds"``,
+            bounds dimension).
+
+            When the surface pressure name is None (:attr:`ps_name` is None and ``names`` has no "ps" key) no
+            ``ps`` term is written and a :class:`UserWarning` is issued (see below). The same happens when
+            ``names["ps"]`` is None, but without the warning, as it is then an explicit choice. In the CF
+            conventions a term that is omitted from ``formula_terms`` is assumed to be zero, so the readers
+            of the dataset compute the pressure as ``p = ap``, which is not the pressure of the model levels
+            unless the surface pressure is zero. Give the name of the surface pressure variable with
+            ``names={"ps": name}`` to avoid it.
 
         Returns
         -------
@@ -513,6 +523,14 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
         ValueError
             If ``names`` has unknown keys, a name (including that of ``ps`` and ``p0``) is the same as
             another written name or dimension, the levels are unknown or :attr:`p0` is not positive.
+
+        Warns
+        -----
+        UserWarning
+            If the name of the surface pressure variable is unknown: :attr:`ps_name` is None and ``names``
+            has no "ps" key. The ``ps`` term is then left out of the ``formula_terms``, which CF readers
+            take as zero (``p = ap``, see ``names``). The dataset is the same as with ``names={"ps": None}``,
+            which gives no warning.
         """
         import xarray as xr
 
@@ -526,7 +544,7 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             "b": "b",
             "ap_bnds": "ap_bnds",
             "b_bnds": "b_bnds",
-            "ps": self._ps_name,  # None: no ps term is written
+            "ps": self._ps_name,  # None: no ps term is written, with a warning unless names has "ps"
             "p0": "p0",
             "eta": "eta",
             "eta_bnds": "eta_bnds",
@@ -559,6 +577,18 @@ class AtmosphereHybridSigmaPressureCoordinate(ParametricVerticalCoordinate):
             used.append(nm["ps"])
         if len(set(used)) != len(used):
             raise ValueError(f"The names of the variables and dimensions must be distinct, got {used}")
+
+        # an omitted term is zero in CF, so the ps term must not be dropped silently. names={"ps": None}
+        # is the explicit opt-in
+        if nm["ps"] is None and not (names and "ps" in names):
+            warnings.warn(
+                "The surface pressure variable is unknown (ps_name is None): the 'ps' term is omitted from "
+                "formula_terms, so CF readers take it as zero and compute the pressure as ap only. "
+                "Pass names={'ps': <name>} to refer to a surface pressure variable, or names={'ps': None} "
+                "to omit it without this warning.",
+                UserWarning,
+                stacklevel=2,
+            )
 
         # everything is written in level order, so that the values and the bounds follow the level numbers
         order = self._level_order()

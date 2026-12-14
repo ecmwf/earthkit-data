@@ -376,7 +376,8 @@ def add_hybrid_coordinates(dataset, level_dims, profile):
                     f"profile key 'surface_pressure' (its first field must have the metadata of a condition and "
                     f"the variable the dimensions of the hybrid level variables without {name!r}). "
                     f"The 'ps' term of the formula_terms of the parametric vertical coordinate refers to the "
-                    f"missing variable {ps_name!r}.",
+                    f"missing variable {ps_name!r}: to compute the pressure, add a variable with this name "
+                    f"(the surface pressure in Pa) to the dataset.",
                     UserWarning,
                     stacklevel=2,
                 )

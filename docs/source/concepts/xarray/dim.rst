@@ -334,18 +334,29 @@ both for the coordinate and for the term.
 When there is no matching variable, no ``ps`` variable is created. The ``ps`` term then refers to a variable that is not in the dataset, so the
 parametric coordinate is not fully CF-compliant, and a ``UserWarning`` that mentions the ``surface_pressure`` option is emitted for each hybrid level dimension.
 No warning is emitted when the search is disabled (``surface_pressure=False``, ``{}`` or ``[]``), the ``ps`` term is the same as when no variable matches.
-To make the formula usable assign a variable with the name given by the ``ps`` term, e.g. the surface pressure in Pa on the horizontal dimensions of the data.
+
+In both cases the ``formula_terms`` of ``eta`` (and of ``eta_bnds``) still contain ``ps: ps`` (``ps: ps_1``, etc. when the name ``ps`` is already
+used), but there is no variable with that name in the dataset, so the pressure cannot be computed from the dataset as it is.
+To compute it, add the surface pressure in Pa to the dataset under the name the ``ps`` term refers to. It must have the dimensions
+of the data without the vertical dimension, e.g. ``(latitude, longitude)``, and the time and ensemble member dimensions when the data has them.
+In the following example ``fl`` is a fieldlist of hybrid level fields without the surface pressure and ``fl_lnsp`` is a fieldlist with the
+``lnsp`` field of the same grid, which is used to compute it:
 
 .. code-block:: python
 
+    import numpy as np
     from earthkit.data.field.cf import parse_formula_terms
 
     # the data has no surface pressure variable: do not look for it (no UserWarning)
     ds = fl.to_xarray(surface_pressure=False)
 
-    # the name of the variable the ps term refers to
+    # the name the ps term refers to: "ps", or "ps_1", ... when "ps" is already used
     ps_name = parse_formula_terms(ds["eta"].attrs["formula_terms"])["ps"]
-    ds = ds.assign_coords({ps_name: surface_pressure})  # a DataArray in Pa on the horizontal grid
+
+    # the surface pressure in Pa on the horizontal grid of the data
+    sp = np.exp(fl_lnsp.to_xarray()["lnsp"])
+    sp.attrs = {"standard_name": "surface_air_pressure", "units": "Pa"}
+    ds = ds.assign_coords({ps_name: sp})
 
     # pressure on the full levels
     p = ds["ap"] + ds["b"] * ds[ps_name]

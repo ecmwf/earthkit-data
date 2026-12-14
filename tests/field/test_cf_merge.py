@@ -148,9 +148,10 @@ def test_cf_merge_ps_by_name_only(model):
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
     assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
 
-    # no ps name
+    # no ps name: the ps term is omitted and encode() warns about it (the merge cannot give names={"ps": None})
     m = CLS.from_half_levels(A, B, ps_name=None)
-    ds = add_parametric_vertical(_target(ps=None), m, "level")
+    with pytest.warns(UserWarning, match="surface pressure variable is unknown"):
+        ds = add_parametric_vertical(_target(ps=None), m, "level")
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
     assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
 

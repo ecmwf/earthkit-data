@@ -10,6 +10,7 @@
 #
 
 import logging
+import warnings
 
 import numpy as np
 import pytest
@@ -251,18 +252,77 @@ def test_cf_hybrid_encode_no_bounds_model():
     assert set(ds.variables) == {"level", "eta", "ap", "b", "p0"}
 
 
+def _no_ps_model(**kwargs):
+    return CLS([1000.0, 2000.0], [0.5, 0.6], ap_bnds=[[0, 1], [1, 2]], b_bnds=[[0, 1]] * 2, levels=[1, 2], **kwargs)
+
+
+_NO_PS_WARNING = "surface pressure variable is unknown.*'ps' term is omitted.*names=.*None"
+
+
 def test_cf_hybrid_encode_no_ps_name():
-    # no ps term is written without a ps name
-    m = CLS([1000.0, 2000.0], [0.5, 0.6], ap_bnds=[[0, 1], [1, 2]], b_bnds=[[0, 1]] * 2, levels=[1, 2], ps_name=None)
-    ds = m.encode()
+    # no ps term is written without a ps name, with a warning as an omitted term is zero in CF
+    m = _no_ps_model(ps_name=None)
+    with pytest.warns(UserWarning, match=_NO_PS_WARNING) as record:
+        ds = m.encode()
+    assert len(record) == 1
+    # the warning points at the caller
+    assert record[0].filename == __file__
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
     assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
     assert CLS.from_xarray(ds, "eta").ps_name is None
 
-    # the ps name can be given when encoding
-    ds = m.encode(names={"ps": "lnsp"})
-    assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: lnsp p0: p0"
-    assert "lnsp" not in ds.variables
+    # the dataset is the same as with the explicit opt-out
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert m.encode(names={"ps": None}).identical(ds)
+
+    # also when other names are given
+    with pytest.warns(UserWarning, match=_NO_PS_WARNING):
+        ds = m.encode(level_dim="lev", names={"eta": "z", "eta_bnds": "z_bnds"})
+    assert ds["z"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
+
+
+def test_cf_hybrid_encode_no_ps_name_opt_out():
+    # names={"ps": None} is the explicit choice to omit the ps term, without warning
+    for ps_name in (None, "sp"):
+        m = _no_ps_model(ps_name=ps_name)
+        with warnings.catch_warnings():
+            warnings.simplefilter("error")
+            ds = m.encode(names={"ps": None})
+        assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
+        assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
+        assert CLS.from_xarray(ds, "eta").ps_name is None
+
+
+def test_cf_hybrid_encode_ps_name_no_warning():
+    # a known ps name, from the object or given when encoding, does not warn
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+
+        # the default name
+        ds = _no_ps_model().encode()
+        assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: ps p0: p0"
+
+        # the name of the object
+        ds = _no_ps_model(ps_name="sp").encode()
+        assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: sp p0: p0"
+        assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds ps: sp p0: p0"
+
+        # the ps name given when encoding, whatever the one of the object
+        for ps_name in (None, "sp"):
+            ds = _no_ps_model(ps_name=ps_name).encode(names={"ps": "lnsp"})
+            assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b ps: lnsp p0: p0"
+            assert "lnsp" not in ds.variables
+
+
+def test_cf_hybrid_encode_no_ps_name_no_warning_on_error():
+    # an encoding that fails does not warn
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        with pytest.raises(ValueError, match="distinct"):
+            _no_ps_model(ps_name=None).encode(names={"ap": "b"})
+        with pytest.raises(ValueError, match="unknown"):
+            CLS([1000.0, 2000.0], [0.5, 0.6], ps_name=None).encode()
 
 
 # ---------------------------------------------------------------------------
@@ -668,7 +728,8 @@ def test_cf_hybrid_decode_omitted_terms():
 
     # and it is not written when encoding a model without ps_name
     d = CLS(d.ap, d.b, ap_bnds=d.ap_bnds, b_bnds=d.b_bnds, levels=[1, 2, 3], ps_name=d.ps_name)
-    ds = d.encode()
+    with pytest.warns(UserWarning, match=_NO_PS_WARNING):
+        ds = d.encode()
     assert ds["eta"].attrs["formula_terms"] == "ap: ap b: b p0: p0"
     assert ds["eta_bnds"].attrs["formula_terms"] == "ap: ap_bnds b: b_bnds p0: p0"
 
