@@ -9,6 +9,7 @@
 
 import datetime
 import logging
+from collections.abc import Mapping
 
 from earthkit.data.decorators import normalise, normalise_grib_keys
 from earthkit.data.utils.dates import step_range_to_grib
@@ -115,7 +116,8 @@ class GribEncoder(Encoder):
         A preset template to use for encoding when :meth:`encode` is called without a template.
         It can be a :py:class:`~earthkit.data.core.field.Field`,
         a :py:class:`~earthkit.data.readers.grib.handle.GribCodesHandle`, a GRIB message as
-        bytes, an ecCodes GRIB sample name as string, a raw ecCodes handle as an integer, or None.
+        bytes, an ecCodes GRIB sample name as string, a raw ecCodes handle as a positive integer,
+        or None. Any other value raises a :exc:`TypeError`.
         See :meth:`encode` for more details on how the template is used. Cannot be specified
         together with ``mars_metadata``.
     metadata: dict
@@ -125,7 +127,8 @@ class GribEncoder(Encoder):
         in the :meth:`encode` method taking precedence.
     mars_metadata: dict, optional
         Experimental feature, new in version 1.4.0. A preset of MARS metadata keys/values used as default
-        when :meth:`encode` is called without ``mars_metadata``. If ``mars_metadata`` is provided in the
+        when :meth:`encode` is called without ``mars_metadata``. Must be a dict or another mapping; a
+        :exc:`TypeError` is raised otherwise. If ``mars_metadata`` is provided in the
         :meth:`encode` method, it is merged with this preset, with the ``mars_metadata`` provided in the
         :meth:`encode` method taking precedence.
         When used, a new GRIB message is built from these keys and the ``values`` passed to
@@ -179,6 +182,9 @@ class GribEncoder(Encoder):
     """
 
     def __init__(self, template=None, metadata=None, mars_metadata=None, **kwargs):
+        if mars_metadata is not None:
+            self._check_mars_metadata(mars_metadata, "GribEncoder.__init__()")
+
         super().__init__(template=template, metadata=metadata, **kwargs)
         # the template is stored as a handle to be used as a basis for encoding,
         # (when available)
@@ -219,16 +225,39 @@ class GribEncoder(Encoder):
 
         return field, ecc
 
+    @staticmethod
+    def _check_mars_metadata(mars_metadata, caller):
+        """Validate the type of a ``mars_metadata`` argument.
+
+        It must be a dict or another mapping, but not a Field or a GRIB handle.
+        A :exc:`TypeError` with a clear message is raised otherwise.
+        """
+        if isinstance(mars_metadata, Mapping):
+            return
+
+        from earthkit.data import Field
+        from earthkit.data.readers.grib.handle import GribCodesHandle
+
+        hint = ""
+        if isinstance(mars_metadata, (Field, GribCodesHandle)):
+            hint = " To encode onto an existing GRIB message, pass it as the 'template' argument instead."
+
+        raise TypeError(
+            f"The 'mars_metadata' argument of {caller} must be a dict (or another mapping)"
+            f" of MARS metadata keys, not a {type(mars_metadata).__name__}." + hint
+        )
+
     def encode(
         self,
         data=None,
         values=None,
         check_nans=True,
         metadata=None,
-        mars_metadata=None,
         template=None,
         missing_value=9999,
         target=None,
+        *,
+        mars_metadata=None,
         **kwargs,
     ):
         """Encode new GRIB message(s).
@@ -256,12 +285,31 @@ class GribEncoder(Encoder):
             The format independent keys from :py:class:`~earthkit.data.core.field.Field` metadata are also
             accepted. If format independent keys are provided, they are applied first to create a new handle,
             then if ecCodes GRIB keys are provided too, they are applied on top of the handle.
+        template: Field, GribCodesHandle, bytes, str, int, None
+            A template to use for encoding. It can be a :py:class:`~earthkit.data.core.field.Field`,
+            a :py:class:`~earthkit.data.readers.grib.handle.GribCodesHandle`, a GRIB message as
+            bytes, an ecCodes GRIB sample name as string, a raw ecCodes handle as a positive integer,
+            or None. Any other value raises a :exc:`TypeError`.
+            If None, the :obj:`GribEncoder.template` preset will be used if provided. Otherwise a new
+            handle will be created from the ``data``, ``values`` and ``metadata``, or from
+            ``mars_metadata`` and ``values``. Takes precedence over the ``data`` in forming the new
+            GRIB message, but the values are taken from the ``data`` if none are provided directly.
+            Cannot be specified together with ``mars_metadata``, or together with both
+            ``data`` and ``values``.
+        missing_value: float
+            The value to use for NaNs. Default is 9999, which is the default missing value used by ecCodes
+            when encoding with a template that does not have a valid "bitsPerValue" key.
+        target: Target, None
+            The target to write to. Used by the encoder to select a more efficient output path
+            (e.g. writing an unchanged GRIB file directly instead of re-encoding it).
         mars_metadata: dict, optional
-            Experimental feature, new in version 1.4.0. MARS metadata keys/values (e.g. ``class``,
-            ``stream``, ``type``, ``expver``, ``date``, ``time``, ``step``, ``param``, ``levtype``,
-            ``grid``, etc.) used to build a new GRIB message directly from
+            Keyword-only argument. Experimental feature, new in version 1.4.0. MARS metadata keys/values
+            (e.g. ``class``, ``stream``, ``type``, ``expver``, ``date``, ``time``, ``step``, ``param``,
+            ``levtype``, ``grid``, etc.) used to build a new GRIB message directly from
             ``values``, without a ``template`` or ``data``. Internally, this uses the `metkit
             <https://github.com/ecmwf/metkit>`_ package to turn the MARS-style request into a GRIB message.
+            Must be a dict or another mapping which is not a Field or a GRIB handle; a :exc:`TypeError`
+            is raised otherwise.
             The ``values`` argument is mandatory; a :exc:`ValueError` is raised if it is not provided. Cannot be
             specified together with ``template`` or ``data``, since ``mars_metadata`` builds the message
             from scratch; a :exc:`ValueError` is raised if they are combined. The ``edition`` key must not
@@ -273,19 +321,6 @@ class GribEncoder(Encoder):
             preset ``mars_metadata`` was given to the encoder constructor, it is merged with the
             ``mars_metadata`` provided here, with the latter taking precedence. If the GRIB message cannot
             be built, a :exc:`RuntimeError` is raised. See :ref:`grib_encoder_mars` for more details.
-        template: Field, GribCodesHandle, bytes, str, int, None
-            A template to use for encoding. It can be a :py:class:`~earthkit.data.core.field.Field`,
-            a :py:class:`~earthkit.data.readers.grib.handle.GribCodesHandle`, a GRIB message as
-            bytes, an ecCodes GRIB sample name as string, a raw ecCodes handle as an integer, or None.
-            If None, the :obj:`GribEncoder.template` preset will be used if provided. Otherwise a new
-            handle will be created from the ``data``, ``values`` and ``metadata``, or from
-            ``mars_metadata`` and ``values``. Takes precedence over the ``data`` in forming the new
-            GRIB message, but the values are taken from the ``data`` if none are provided directly.
-            Cannot be specified together with ``mars_metadata``, or together with both
-            ``data`` and ``values``.
-        missing_value: float
-            The value to use for NaNs. Default is 9999, which is the default missing value used by ecCodes
-            when encoding with a template that does not have a valid "bitsPerValue" key.
         kwargs: dict
             Additional metadata to encode.
 
@@ -325,6 +360,9 @@ class GribEncoder(Encoder):
         - :ref:`/tutorials/target/grib_encoder.ipynb`
         - :ref:`/tutorials/target/grib_encoder_mars.ipynb`
         """
+        if mars_metadata is not None:
+            self._check_mars_metadata(mars_metadata, "GribEncoder.encode()")
+
         template_field = None
         if template is None:
             template = self.template
@@ -339,7 +377,8 @@ class GribEncoder(Encoder):
             raise ValueError("Cannot provide data, values and template together")
 
         mars_metadata = {} if mars_metadata is None else mars_metadata
-        mmd = {} if self.mars_metadata is None else self.mars_metadata.copy()
+        # dict() instead of .copy() so that any mapping is accepted, not only dict subclasses
+        mmd = {} if self.mars_metadata is None else dict(self.mars_metadata)
         mmd.update(**mars_metadata)
         mars_metadata = mmd
 

@@ -130,6 +130,22 @@ class Mercator(Projection):
     CF_GRID_MAPPING_NAME = "mercator"
     CARTOPY_CRS = "Mercator"
 
+    def to_cartopy_crs(self):
+        if NO_CARTOPY:
+            raise ImportError(CARTOPY_WARNING)
+        params = dict(self.parameters)
+        if "true_scale_latitude" in params:
+            params["latitude_true_scale"] = params.pop("true_scale_latitude")
+        if "standard_parallels" in params:
+            standard_parallels = params.pop("standard_parallels")
+            if len(standard_parallels) != 1:
+                raise ValueError(f"Mercator projection expects a single standard parallel, got {standard_parallels!r}")
+            params.setdefault("latitude_true_scale", standard_parallels[0])
+        return getattr(ccrs, self.CARTOPY_CRS)(
+            globe=self.to_cartopy_globe(),
+            **params,
+        )
+
 
 class TransverseMercator(Projection):
     PROJ_NAME = "tmerc"

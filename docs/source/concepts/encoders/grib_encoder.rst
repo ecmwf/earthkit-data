@@ -35,7 +35,8 @@ Constructing a GribEncoder
      - Default template used as the basis for every encoded message. Accepts a
        :py:class:`~earthkit.data.core.field.Field`, a ``GribCodesHandle``, a raw GRIB
        message as ``bytes``, an ecCodes GRIB sample name as a ``str``, or a raw ecCodes
-       handle as an ``int``. See :ref:`grib_encoder_templates` for details.
+       handle as a positive ``int``. Any other value raises :exc:`TypeError`. See
+       :ref:`grib_encoder_templates` for details.
    * - ``metadata``
      - Dictionary of default ecCodes GRIB keys applied to every message. Keys may
        optionally be prefixed with ``"metadata."`` and format-independent dotted keys
@@ -57,9 +58,14 @@ Constructing a GribEncoder
 The encode() method
 -------------------
 
-.. py:method:: GribEncoder.encode(data=None, values=None, check_nans=True, metadata=None, mars_metadata=None, template=None, missing_value=9999, target=None, **kwargs)
+.. py:method:: GribEncoder.encode(data=None, values=None, check_nans=True, metadata=None, template=None, missing_value=9999, target=None, *, mars_metadata=None, **kwargs)
 
    Encode one or more GRIB messages.
+
+   .. versionchanged:: 1.4.0
+      The ``mars_metadata`` argument is keyword-only. The positional order of the other
+      arguments (``data``, ``values``, ``check_nans``, ``metadata``, ``template``,
+      ``missing_value``, ``target``) is unchanged.
 
    :param data: Source data. Accepted types: :py:class:`~earthkit.data.core.field.Field`,
        :py:class:`~earthkit.data.core.fieldlist.FieldList`, NumPy array, or xarray
@@ -73,13 +79,6 @@ The encode() method
    :param dict metadata: Per-call metadata merged on top of the encoder's preset metadata.
        Accepts ecCodes GRIB keys, keys prefixed with ``"metadata."``, and format-independent
        dotted keys such as ``"parameter.shortName"``.
-   :param dict mars_metadata: *Experimental, new in version 1.4.0.* MARS metadata keys (e.g. ``class``, ``stream``, ``type``,
-       ``date``, ``step``, ``param``, ``levtype``, ``grid``) used to build a new GRIB
-       message directly from ``values``, without a ``template`` or ``data``. The message
-       is created with the `metkit <https://github.com/ecmwf/metkit>`_ package. Merged on
-       top of the encoder's preset ``mars_metadata``, with per-call values taking
-       precedence. Requires ``values`` and cannot be combined with ``template`` or
-       ``data``. See :ref:`grib_encoder_mars` for details.
    :param template: Per-call template overriding the encoder's preset template. Accepted
        types are the same as for the constructor. Takes precedence over ``data`` when
        forming the GRIB handle, but values are still taken from ``data`` unless ``values``
@@ -88,6 +87,14 @@ The encode() method
    :param target: Target object passed through from :func:`~earthkit.data.to_target`. Some
        encoders use this to choose a more efficient output path (e.g. bypassing
        re-encoding when writing an unchanged GRIB file to disk).
+   :param dict mars_metadata: *Keyword-only.* *Experimental, new in version 1.4.0.* MARS metadata keys (e.g. ``class``, ``stream``, ``type``,
+       ``date``, ``step``, ``param``, ``levtype``, ``grid``) used to build a new GRIB
+       message directly from ``values``, without a ``template`` or ``data``. The message
+       is created with the `metkit <https://github.com/ecmwf/metkit>`_ package. Merged on
+       top of the encoder's preset ``mars_metadata``, with per-call values taking
+       precedence. Requires ``values`` and cannot be combined with ``template`` or
+       ``data``. Must be a dict or another mapping; a :exc:`TypeError` is raised otherwise.
+       See :ref:`grib_encoder_mars` for details.
    :param kwargs: Additional metadata keys, merged with ``metadata``.
    :returns: A :py:class:`~earthkit.data.encoders.grib.encoder.GribEncodedData` instance when a
        single message is produced, or a *generator* of
@@ -185,6 +192,10 @@ encodes a surface field on a regular lat/lon grid:
 
 The rules for this mode are:
 
+- ``mars_metadata`` is a keyword-only argument: passing it by position raises a
+  :exc:`TypeError`. It must be a dict or another mapping; a :exc:`TypeError` is raised
+  otherwise (e.g. when a GRIB template such as a Field or a ``GribCodesHandle`` is
+  passed by mistake).
 - The ``values`` argument is mandatory. If it is missing, a :exc:`ValueError` is raised.
 - Since the message is built from scratch, ``mars_metadata`` cannot be combined with
   ``template`` or ``data``. Doing so in :meth:`encode` raises a :exc:`ValueError`; passing
@@ -239,12 +250,16 @@ Accepted template types:
    * - ``str``
      - The name of an ecCodes GRIB sample (e.g. ``"regular_ll_sfc_grib2"``).
    * - ``int``
-     - A raw ecCodes handle integer, e.g. obtained from a low-level ecCodes call.
+     - A raw ecCodes handle integer (must be positive), e.g. obtained from a low-level
+       ecCodes call.
    * - ``None``
      - No template. A handle is constructed from ``data``, ``values``, and ``metadata``,
        or from ``mars_metadata`` and ``values`` when the experimental ``mars_metadata`` (new in
        version 1.4.0) is given. See
        :ref:`grib_encoder_mars`.
+
+Any other value (e.g. a ``float``, a non-positive ``int`` or a ``bool``) is rejected with
+a :exc:`TypeError` naming the ``template`` argument, before the value reaches ecCodes.
 
 
 Metadata keys

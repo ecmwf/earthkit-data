@@ -8,19 +8,39 @@
 # granted to it by virtue of its status as an intergovernmental organisation
 # nor does it submit to any jurisdiction.
 #
+import logging
+import zipfile
+
 import numpy as np
 import pytest
 
 from earthkit.data import from_source
+from earthkit.data.readers.unknown import UnknownReader
 from earthkit.data.utils.bbox import BoundingBox
 from earthkit.data.utils.testing import NO_GEOPANDAS, earthkit_test_data_file
 
-if NO_GEOPANDAS:
-    pytest.skip("geopandas is not installed", allow_module_level=True)
+# The tests reading the shapefile itself need geopandas; the ones looking at the readers only do
+# not, so the mark is per test and not for the whole module.
+needs_geopandas = pytest.mark.skipif(NO_GEOPANDAS, reason="geopandas is not installed")
+
+SHAPEFILE_ZIP = "NUTS_RG_20M_2021_3035.shp.zip"
+
+# The extensions of the files a shapefile is made of, apart from the .shp one. Only the .shp has
+# a reader of its own: the others are given to the unknown reader.
+SIDE_FILES = [".dbf", ".shx", ".prj"]
 
 
+def side_file(extension, target):
+    """The ``extension`` member of the shapefile archive, extracted into ``target`` on its own."""
+    with zipfile.ZipFile(earthkit_test_data_file(SHAPEFILE_ZIP)) as z:
+        names = [n for n in z.namelist() if n.endswith(extension)]
+        assert names, f"{SHAPEFILE_ZIP} has no {extension} member"
+        return z.extract(names[0], target)
+
+
+@needs_geopandas
 def test_shapefile():
-    ds = from_source("file", earthkit_test_data_file("NUTS_RG_20M_2021_3035.shp.zip")).to_featurelist()
+    ds = from_source("file", earthkit_test_data_file(SHAPEFILE_ZIP)).to_featurelist()
     assert len(ds) == 2010
 
     # slicing
@@ -59,8 +79,9 @@ def test_shapefile():
     assert v.shape == (2010 * 10,)
 
 
+@needs_geopandas
 def test_shapefile_bounding_box():
-    ds = from_source("file", earthkit_test_data_file("NUTS_RG_20M_2021_3035.shp.zip")).to_featurelist()
+    ds = from_source("file", earthkit_test_data_file(SHAPEFILE_ZIP)).to_featurelist()
 
     ref = BoundingBox(north=84.73, west=44.83, south=24.6, east=324.42)
     bb = ds.bounding_box()
@@ -69,7 +90,22 @@ def test_shapefile_bounding_box():
 
 def test_invalid_kwargs():
     with pytest.warns(UserWarning):
-        from_source("file", earthkit_test_data_file("NUTS_RG_20M_2021_3035.shp.zip"), grib_handle_policy="cache")
+        from_source("file", earthkit_test_data_file(SHAPEFILE_ZIP), grib_handle_policy="cache")
+
+
+@pytest.mark.parametrize("extension", SIDE_FILES)
+def test_side_file_logs_no_warning(extension, tmp_path, caplog):
+    # A shapefile is a group of files, but only the .shp one has a reader: the shapefile reader
+    # hands the others to the unknown reader, which must not warn about a file the user did not
+    # ask for. None of this needs geopandas.
+    path = side_file(extension, tmp_path)
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data"):
+        ds = from_source("file", path)
+
+    assert ds._TYPE_NAME == "Unknown"
+    assert isinstance(ds._reader, UnknownReader)
+    assert [r.getMessage() for r in caplog.records if "Unknown file type" in r.getMessage()] == []
 
 
 if __name__ == "__main__":

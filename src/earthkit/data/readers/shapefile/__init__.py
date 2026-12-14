@@ -35,7 +35,7 @@ def reader(source, path, *, magic=None, deeper_check=False, content_type=None, *
         if extension in MANDATORY or extension in NON_MANDATORY:
             from ..unknown import UnknownReader
 
-            return UnknownReader(source, "", skip_warning=True)
+            return UnknownReader(source, "", skip_unknown_warning=True)
 
 
 READER = reader

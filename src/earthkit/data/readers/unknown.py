@@ -21,13 +21,13 @@ class UnknownReaderBase(Reader):
         path="",
         magic=None,
         content_type=None,
-        skip_warning=False,
+        skip_unknown_warning=False,
         **kwargs,
     ):
         super().__init__(source, path)
         self.magic = magic
         self.content_type = content_type
-        self.skip_warning = skip_warning or getattr(source, "skip_unknown_warning", False)
+        self.skip_unknown_warning = skip_unknown_warning or getattr(source, "skip_unknown_warning", False)
 
     def ignore(self):
         # Used by multi-source
@@ -48,7 +48,7 @@ class UnknownReaderBase(Reader):
 class UnknownReader(UnknownReaderBase):
     def __init__(self, source, path, **kwargs):
         super().__init__(source, path=path, **kwargs)
-        if not self.skip_warning:
+        if not self.skip_unknown_warning:
             LOG.warning(
                 (
                     f"Unknown file type, no reader available. "
@@ -60,7 +60,7 @@ class UnknownReader(UnknownReaderBase):
 class UnknownStreamReader(UnknownReaderBase):
     def __init__(self, source, data, **kwargs):
         super().__init__(source, **kwargs)
-        if not self.skip_warning:
+        if not self.skip_unknown_warning:
             LOG.warning(
                 (f"Unknown stream data type, no reader available. magic={self.magic} content_type={self.content_type}")
             )
@@ -69,7 +69,7 @@ class UnknownStreamReader(UnknownReaderBase):
 class UnknownMemoryReader(UnknownReaderBase):
     def __init__(self, source, data, **kwargs):
         super().__init__(source, **kwargs)
-        if not self.skip_warning:
+        if not self.skip_unknown_warning:
             LOG.warning(
                 (f"Unknown memory data type, no reader available. magic={self.magic} content_type={self.content_type}")
             )

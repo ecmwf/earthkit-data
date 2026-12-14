@@ -53,7 +53,7 @@ class StreamMemorySource(MemoryBaseSource):
 
 
 class StreamSource(Source):
-    def __init__(self, stream, skip_unknown_warning=False, **kwargs):
+    def __init__(self, stream, skip_unknown_warning=None, **kwargs):
         super().__init__()
         self._stream = self._wrap_stream(stream)
         # self.memory = read_all
@@ -63,6 +63,8 @@ class StreamSource(Source):
 
         # The unknown stream readers read this flag to decide whether to warn about a stream
         # they cannot read. It is not a reader argument, so it must not stay in self._kwargs.
+        # The default None means the option was not set: the warning is logged.
+        # Store a real bool, which every reader of the flag and every child source gets.
         self.skip_unknown_warning = bool(skip_unknown_warning)
 
         self._kwargs = kwargs
@@ -147,11 +149,13 @@ class StreamSource(Source):
 
 
 class MultiStreamSource(Source):
-    def __init__(self, sources, skip_unknown_warning=False, **kwargs):
+    def __init__(self, sources, skip_unknown_warning=None, **kwargs):
         super().__init__(**kwargs)
         # self.memory = read_all
         # only the StreamSource objects this source creates itself get the flag: the ones it
         # receives already carry it
+        # The default None means the option was not set: the warning is logged.
+        # Store a real bool, which every reader of the flag and every child source gets.
         self.skip_unknown_warning = bool(skip_unknown_warning)
         sources = self._from_sources(sources)
         self.sources = [s.mutate() for s in sources if not s.ignore()]

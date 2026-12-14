@@ -326,10 +326,17 @@ class CacheManager(threading.Thread):
 
                 try:
                     s = os.stat(full)
-                    if time.time() - s.st_mtime < 120:  # Two minutes
-                        continue
                 except OSError:
-                    pass
+                    # The file disappeared between listdir() and stat(): it was
+                    # a transient file (e.g. ".tmp"/".lock") of a concurrent
+                    # operation. Do not register it as an orphan, otherwise an
+                    # entry with unknown size (NULL) would linger forever in
+                    # the database, since neither the size update nor _decache
+                    # can pick it up.
+                    LOG.debug(f"earthkit-data cache: skipping vanished file: {full}")
+                    continue
+                if time.time() - s.st_mtime < 120:  # Two minutes
+                    continue
 
                 if parent is None:
                     LOG.debug(f"earthkit-data cache: orphan found: {full}")
@@ -531,18 +538,32 @@ class CacheManager(threading.Thread):
             # Check relative limit
             usage = self._policy.maximum_cache_disk_usage()
             if usage is not None:
-                size = self._cache_size()
                 df = disk_usage(self._policy.directory())
                 if df.percent > usage:
                     self._housekeeping()
-                    delta = (df.percent - usage) * df.total * 0.01
+                    delta = int((df.percent - usage) * df.total * 0.01)
+                    size = self._cache_size()
                     LOG.warning(
                         (
                             f"earthkit-data cache: filesystem usage ({df.percent}%) exceeds limit ({usage}%)"
                             f" set by 'maximum-cache-disk-usage' config option"
                         )
                     )
-                    self._decache(delta)
+                    if size < delta:
+                        # The excess disk usage is caused by data outside the
+                        # cache: evicting entries could not free enough to bring
+                        # the disk usage below the limit and would delete cache
+                        # files the current process may still be using, so we
+                        # do not delete anything.
+                        LOG.warning(
+                            (
+                                f"earthkit-data cache: the cache ({humanize.bytes(size)}) cannot free the"
+                                f" required {humanize.bytes(delta)} to meet the"
+                                f" 'maximum-cache-disk-usage' limit. Skipping cache cleaning."
+                            )
+                        )
+                    else:
+                        self._decache(delta)
 
     def _repr_html_(self):
         """Return a html representation of the cache .

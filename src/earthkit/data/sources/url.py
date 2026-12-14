@@ -173,7 +173,7 @@ class UrlBase(FileSource):
         stream=False,
         auth=None,
         session=None,
-        skip_unknown_warning=False,
+        skip_unknown_warning=None,  # None means the option was not set. FileSource stores it as a bool
         **kwargs,
     ):
         super().__init__(filter=filter, merger=merger, skip_unknown_warning=skip_unknown_warning)

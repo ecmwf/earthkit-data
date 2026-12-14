@@ -52,6 +52,10 @@ class Polytope(Source):
         The name of the dataset to query.
     request: dict[str, str]
         A collection of key : value pairs specifying the dataset.
+    skip_unknown_warning : bool or None
+        When True, hide the "Unknown file type, no reader available" log warning for
+        the data received. When None (default) the option is not set and the warning
+        is logged. It is a named option so that it is never passed to the client.
 
     Examples
     --------
@@ -66,6 +70,7 @@ class Polytope(Source):
         *args,
         request=None,
         stream=True,
+        skip_unknown_warning=None,
         **kwargs,
     ) -> None:
         super().__init__()
@@ -82,6 +87,9 @@ class Polytope(Source):
 
         self.stream = stream
         self.dataset = dataset
+        # Named parameter, so that it is not handed to the client below. It is passed on to
+        # the url/file source this source mutates into, where the unknown reader uses it.
+        self.skip_unknown_warning = skip_unknown_warning
 
         request_builder = RequestBuilder(self, *args, request=request)
         self.request = request_builder.requests
@@ -121,6 +129,7 @@ class Polytope(Source):
         return Url(
             urls,
             stream=True,
+            skip_unknown_warning=self.skip_unknown_warning,
             **self._stream_kwargs,
         )
 
@@ -171,6 +180,6 @@ class Polytope(Source):
             if data:
                 content_type = data.get("owner_data", {}).get("content-type")
 
-        src = File(path)
+        src = File(path, skip_unknown_warning=self.skip_unknown_warning)
         src.content_type = content_type
         return src

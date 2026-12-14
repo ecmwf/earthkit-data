@@ -150,6 +150,37 @@ class GribCodesHandle(CodesHandle):
     def get_values(self, dtype=None):
         eccodes.codes_set(self._handle, "missingValue", CodesHandle.MISSING_VALUE)
         vals = VALUE_ACCESSOR.get(self._handle, dtype=dtype)
+
+        # "missingValuesPresent" tells whether the message can contain missing values
+        # (its exact meaning depends on the edition and the packing). It is read with
+        # a raw codes_get(): a single call, much cheaper than self.get(), which also
+        # converts the key to an array when it is multiply defined (as for complex
+        # packing with missing value management, where it is [0, 1]).
+        try:
+            missing = eccodes.codes_get(self._handle, "missingValuesPresent")
+        except Exception:
+            missing = None  # ecCodes version without the key: use the checks below
+
+        if missing is None:
+            has_missing = self._has_missing_checks(vals)
+        elif missing:
+            has_missing = True
+        else:
+            # the key is wrongly 0 for GRIB1 dummy fields (all values missing, no
+            # bitmap); there, and only there, numberOfMissing is undefined. When it
+            # is defined its count is reliable, otherwise scan for the missing value
+            try:
+                has_missing = eccodes.codes_get(self._handle, "numberOfMissing") > 0
+            except Exception:
+                has_missing = vals.size > 0 and vals.max() >= CodesHandle.MISSING_VALUE
+
+        if has_missing:
+            # putmask is faster than boolean-index assignment when many values are missing
+            np.putmask(vals, vals == CodesHandle.MISSING_VALUE, np.nan)
+        return vals
+
+    def _has_missing_checks(self, vals):
+        """Detection fallback for ecCodes versions without "missingValuesPresent"."""
         has_missing = None
         if self.get_string("packingType") in ("grid_simple", "grid_ccsds"):
             # these packings can only mark missing values with a bitmap, and
@@ -162,9 +193,7 @@ class GribCodesHandle(CodesHandle):
             # missing values can be present without a bitmap (e.g. complex
             # packing); the max check avoids a full comparison when there are none
             has_missing = vals.size > 0 and (self.get_long("bitmapPresent") or vals.max() >= CodesHandle.MISSING_VALUE)
-        if has_missing:
-            vals[vals == CodesHandle.MISSING_VALUE] = np.nan
-        return vals
+        return has_missing
 
     def get_latitudes(self, dtype=None):
         return LATITUDE_ACCESSOR.get(self._handle, dtype=dtype)

@@ -45,8 +45,14 @@ class MARSAPIKeyPrompt(APIKeyPrompt):
 
 
 class ECMWFAPI(FileSource):
-    def __init__(self, *args, request=None, prompt=True, log="default", **kwargs):
+    def __init__(self, *args, request=None, prompt=True, log="default", skip_unknown_warning=None, **kwargs):
         super().__init__()
+
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader
+        # available" log warning for files the download contains but no reader
+        # handles. It is a named option so it never ends up in the server
+        # request. When None it is not set and the warning is logged.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
 
         self.prompt = prompt
         self.log = log

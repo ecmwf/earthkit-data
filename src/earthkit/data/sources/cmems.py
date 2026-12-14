@@ -354,7 +354,7 @@ class CMEMSRetriever(FileSource):
 
     Signature::
 
-        CMEMSRetriever(dataset, *, request, prompt=True)
+        CMEMSRetriever(dataset, *, request, prompt=True, skip_unknown_warning=None)
 
     Parameters
     ----------
@@ -374,6 +374,11 @@ class CMEMSRetriever(FileSource):
         and a password and they are stored in the credentials file. When
         False no question is asked and an error is raised when no credentials
         can be found.
+    skip_unknown_warning : bool or None
+        When True, hide the "Unknown file type, no reader available" log
+        warning for files the download contains but no reader handles. When
+        None (default) it is not set and the warning is logged. The option is
+        never part of the request.
     """
 
     sphinxdoc = """
@@ -381,11 +386,17 @@ class CMEMSRetriever(FileSource):
 
     Signature::
 
-        from_source("cmems", dataset, *, request, prompt=True)
+        from_source("cmems", dataset, *, request, prompt=True, skip_unknown_warning=None)
     """
 
-    def __init__(self, dataset, *, request, prompt=True):
+    def __init__(self, dataset, *, request, prompt=True, skip_unknown_warning=None):
         super().__init__()
+
+        # ``skip_unknown_warning`` hides the "Unknown file type, no reader
+        # available" log warning for files the download contains but no reader
+        # handles. It is a named option so it never ends up in the request.
+        # When None it is not set and the warning is logged.
+        self.skip_unknown_warning = bool(skip_unknown_warning)
 
         if not isinstance(dataset, str):
             raise TypeError(f"cmems: dataset must be a string! type={type(dataset)}")

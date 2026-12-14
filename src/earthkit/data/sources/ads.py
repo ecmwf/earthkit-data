@@ -84,6 +84,12 @@ class ADSRetriever(CDSRetriever):
         for the credentials and they are saved to that file. When False no
         prompt is issued and a ``FileNotFoundError`` is raised if
         ``~/.adsapirc`` does not exist.
+    skip_unknown_warning : bool or None
+        When True, hide the "Unknown file type, no reader available" log
+        warning for files the download contains but no reader handles. When
+        None (default) the warning is hidden automatically if all the requests
+        name a format; True/False overrides that choice. The option is never
+        part of the server request.
     """
 
     sphinxdoc = """

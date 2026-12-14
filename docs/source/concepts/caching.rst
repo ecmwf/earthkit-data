@@ -238,14 +238,15 @@ Maximum-cache-disk-usage
   does not fill your disk. It specifies the maximum disk usage (as a percentage) on the filesystem
   containing the cache directory. When the total disk usage (so this is not the cache usage alone) goes above
   this limit, earthkit-data triggers its cache cleaning mechanism to free up space before
-  downloading additional data.
+  downloading additional data. If even deleting the entire cache would not bring the
+  disk usage below the limit, no cached data is deleted.
   The value of maximum-cache-disk-usage is relative (such as "90%" or "100%").
   To disable it use None.
 
 .. warning::
     If your disk is filled by another application, earthkit-data will happily
     delete its cached data to make room for the other application as soon
-    as it has a chance.
+    as it has a chance, unless the cache is too small to free enough space.
 
 .. .. note::
 ..     When tweaking the cache config, it is recommended to set the
