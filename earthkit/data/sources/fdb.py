@@ -60,7 +60,8 @@ class FDBFileSource(FileSource):
 
     def _retrieve(self, request):
         def retrieve(target, request):
-            with open(target, "wb") as o, pyfdb.retrieve(request) as i:
+            fdb = pyfdb.FDB()
+            with open(target, "wb") as o, fdb.retrieve(request) as i:
                 shutil.copyfileobj(i, o)
 
         return self.cache_file(
