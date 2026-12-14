@@ -47,7 +47,8 @@ class FDBSource(Source):
 
     def mutate(self):
         if self.stream:
-            stream = pyfdb.retrieve(self.request)
+            fdb = pyfdb.FDB()
+            stream = fdb.retrieve(self.request)
             return StreamSource(stream, **self._stream_kwargs)
         else:
             return FDBFileSource(self.request)
