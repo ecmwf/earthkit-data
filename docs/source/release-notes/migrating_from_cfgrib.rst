@@ -10,13 +10,8 @@ earthkit-data has its own xarray engine, called "earthkit". Like cfgrib, it read
 How to read this page:
 
 - Every topic shows the cfgrib code first and then the earthkit-data code.
-- The earthkit-data code is complete. It is run by the documentation tests, so it works as shown.
-- The earthkit-data examples download small sample files with ``from_source("sample", ...)``, so you need network access to run them. By default earthkit-data does not cache downloads, so the files are downloaded again every time (see :ref:`caching <caching>`).
-- The cfgrib code is only shown. The documentation tests do not run it. The file names in the cfgrib code are the names of the same sample files, unless a comment says otherwise.
 - In earthkit-data, one GRIB message is a *field*, and a list of fields is a *fieldlist*.
 - xarray needs a *hypercube*: for every combination of the dimension values (for example every date, step and level) there must be exactly one field. Several topics below are about files that do not form a hypercube.
-
-The page was checked with cfgrib 0.9.15.1 and with the development version of earthkit-data that follows release 1.4.0. The earthkit-data options used on this page exist in release 1.3 and later.
 
 
 .. _cfgrib_open:
