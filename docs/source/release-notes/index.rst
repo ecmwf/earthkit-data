@@ -1,13 +1,14 @@
 Release Notes
 =============
 
-Migration to version 1.0
-++++++++++++++++++++++++
+Migration guides
+++++++++++++++++
 
 .. toctree::
     :maxdepth: 1
 
     migration_1.0.0
+    migrating_from_cfgrib
 
 Deprecated features
 +++++++++++++++++++++

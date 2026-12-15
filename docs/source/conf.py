@@ -215,7 +215,7 @@ html_theme_options = {
 
 xref_links = {
     "botocore": ("botocore", "https://botocore.amazonaws.com/v1/documentation/api/latest/index.html"),
-    "cfgrib": ("cfgirb", "https://github.com/ecmwf/cfgrib"),
+    "cfgrib": ("cfgrib", "https://github.com/ecmwf/cfgrib"),
     "covjsonkit": ("covjsonkit", "https://github.com/ecmwf/covjsonkit"),
     "earthkit": ("earthkit", "https://earthkit.readthedocs.io/en/latest/"),
     "earthkit-geo": (

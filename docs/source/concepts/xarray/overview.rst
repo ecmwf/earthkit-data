@@ -4,7 +4,7 @@ Xarray engine: overview
 ////////////////////////
 
 
-Earthkit-data comes with its own Xarray engine called "earthkit" to convert :py:class:`~earthkit.data.core.fieldlist.FieldList` objects to Xarray.
+Earthkit-data comes with its own Xarray engine called "earthkit" to convert :py:class:`~earthkit.data.core.fieldlist.FieldList` objects to Xarray. Coming from cfgrib? See :ref:`migrating_from_cfgrib`.
 
 Creating Xarray from FieldList
 --------------------------------
