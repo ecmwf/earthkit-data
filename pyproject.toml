@@ -37,7 +37,7 @@ dependencies = [
   "netcdf4",
   "pandas",
   "pdbufr>=0.13",
-  "pymetkit>=1.23.0",
+  "pymetkit==1.22.0.33",
   "pyyaml",
   "requests",
   "tqdm>=4.63",
