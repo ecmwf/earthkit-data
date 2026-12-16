@@ -120,6 +120,12 @@ class Patch(dict):
         # For JSON, we simply forward to the remapping
         super().__init__(proc.as_dict())
 
+    def __bool__(self):
+        # A patch always has an effect, even when it wraps an empty remapping
+        # (in which case the dict content, used for JSON, is empty and the
+        # object would otherwise be falsy and skipped by ``if remapping:``).
+        return True
+
     def __call__(self, func):
         next = self.proc(func)
 
