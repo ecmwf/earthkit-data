@@ -8,6 +8,7 @@
 #
 
 import logging
+import warnings
 
 from . import SimpleTarget
 
@@ -17,21 +18,33 @@ LOG = logging.getLogger(__name__)
 class FDBTarget(SimpleTarget):
     _name = "fdb"
 
-    def __init__(self, fdb=None, config=None, userconfig=None, **kwargs):
+    def __init__(self, fdb=None, config=None, app_config=None, userconfig=None, **kwargs):
         super().__init__(**kwargs)
+
+        if userconfig is not None:
+            if app_config is not None:
+                raise ValueError("Specify only one of 'app_config' or 'userconfig', not both.")
+            warnings.warn(
+                "'userconfig' is deprecated, use 'app_config' instead",
+                DeprecationWarning,
+                stacklevel=2,
+            )
+            app_config = userconfig
+
         self._fdb = fdb
+        # named the earthkit-data way, see earthkit.data.sources.fdb.open_fdb()
         self._fdb_kwargs = {}
         if config is not None:
             self._fdb_kwargs["config"] = config
-        if userconfig is not None:
-            self._fdb_kwargs["userconfig"] = userconfig
+        if app_config is not None:
+            self._fdb_kwargs["app_config"] = app_config
 
     @property
     def fdb(self):
         if self._fdb is None:
-            import pyfdb
+            from earthkit.data.sources.fdb import open_fdb
 
-            self._fdb = pyfdb.FDB(**self._fdb_kwargs)
+            self._fdb = open_fdb(self._fdb_kwargs)
         return self._fdb
 
     def close(self):

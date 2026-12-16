@@ -136,7 +136,7 @@ file-pattern
 fdb
 ----
 
-.. py:function:: to_target("fdb", fdb=None, config=None, userconfig=None, data=None, encoder=None, template=None, metadata=None, **kwargs)
+.. py:function:: to_target("fdb", fdb=None, config=None, app_config=None, userconfig=None, data=None, encoder=None, template=None, metadata=None, **kwargs)
   :noindex:
 
   The ``fdb`` target writes to an `FDB (Fields DataBase) <https://fields-database.readthedocs.io/en/latest/>`_, which is a domain-specific object store developed at ECMWF for storing, indexing and retrieving GRIB data. earthkit-data uses the `pyfdb <https://pyfdb.readthedocs.io/en/latest>`_ package to add data to FDB.
@@ -144,7 +144,8 @@ fdb
   :param fdb: the FDB to write to
   :type fdb: pyfdb.FDB, None
   :param dict,str config: the FDB configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. Only used if no ``fdb`` is specified.
-  :param dict,str userconfig: the FDB user configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. Only used if no ``fdb`` is specified.
+  :param dict,str app_config: the FDB application configuration passed to ``pyfdb.FDB()``, under the name the installed ``pyfdb`` version expects. If not provided, the configuration is either read from the environment or the default configuration is used. Only used if no ``fdb`` is specified. *New in version 1.4.1*
+  :param dict,str userconfig: Deprecated alias for ``app_config`` and will be removed in a future release. *Deprecated in version 1.4.1*
   :param data: specify the data to write. Cannot be set when :func:`to_target` is called on a data object.
   :param encoder: The encoder to use to encode the data. When it is a str, the encoder is looked up in
     the available :ref:`encoders <encoders>`. When None, the encoder type will be determined from the data
