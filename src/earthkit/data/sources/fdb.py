@@ -22,7 +22,7 @@ except ImportError:
 
 from earthkit.data.sources import Source
 from earthkit.data.sources.file import FileSource
-from earthkit.data.sources.stream import MultiStreamSource, StreamSource
+from earthkit.data.sources.stream import StreamSource
 from earthkit.data.utils.request import RequestBuilder, RequestMapper
 
 LOG = logging.getLogger(__name__)
@@ -42,6 +42,47 @@ class _FDBDataHandleResolver:
                     yield element.data_handle
         else:
             yield fdb.retrieve(request)
+
+
+class _ChainedHandles(io.RawIOBase):
+    """Read the data handles one after the other, opening each when needed and closing it at its end."""
+
+    def __init__(self, handles):
+        super().__init__()
+        self._handles = iter(handles)
+        self._current = None
+        self._error = None
+
+    def readable(self):
+        return True
+
+    def _close_current(self):
+        handle, self._current = self._current, None
+        if handle is not None:
+            handle.close()
+
+    def readinto(self, buffer):
+        if self._error is not None:  # a peek error swallowed by the reader must not skip a handle
+            raise self._error
+        try:
+            while True:
+                if self._current is None:
+                    self._current = next(self._handles, None)
+                    if self._current is None:
+                        return 0
+                    if callable(getattr(self._current, "open", None)):
+                        self._current.open()
+                if n := self._current.readinto(buffer):
+                    return n
+                self._close_current()
+        except BaseException as e:
+            self._error = e
+            self._close_current()
+            raise
+
+    def close(self):
+        self._close_current()
+        super().close()
 
 
 class FDBSource(Source, _FDBDataHandleResolver):
@@ -149,24 +190,10 @@ class FDBSource(Source, _FDBDataHandleResolver):
         if not self.lazy:
             fdb = pyfdb.FDB(**self._fdb_kwargs)
             if self.stream:
-                sources = []
-                for handle in self.get_data_handles(fdb, self.request, fuzzy=self.fuzzy):
-                    if hasattr(handle, "open") and callable(handle.open):
-                        handle.open()
-                    sources.append(
-                        StreamSource(handle, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
-                    )
-
-                if not sources:
-                    sources.append(
-                        StreamSource(
-                            io.BytesIO(b""), skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs
-                        )
-                    )
-
-                if len(sources) == 1:
-                    return sources[0]
-                return MultiStreamSource(sources, skip_unknown_warning=self.skip_unknown_warning)
+                # one stream over all the handles: they are listed, opened and closed one at a
+                # time, when their bytes are needed
+                stream = io.BufferedReader(_ChainedHandles(self.get_data_handles(fdb, self.request, fuzzy=self.fuzzy)))
+                return StreamSource(stream, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
             else:
                 return FDBFileSource(
                     fdb, self.request, fuzzy=self.fuzzy, skip_unknown_warning=self.skip_unknown_warning
