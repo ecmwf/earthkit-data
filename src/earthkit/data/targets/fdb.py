@@ -15,21 +15,42 @@ from . import SimpleTarget
 LOG = logging.getLogger(__name__)
 
 
+def _resolve_app_config(app_config=None, user_config=None, userconfig=None):
+    """Return the application configuration given under ``app_config`` or one of its deprecated aliases.
+
+    This is a copy of the helper with the same name in :mod:`earthkit.data.sources.fdb`. It is
+    duplicated here because that module needs ``pyfdb`` to be installed, while this target must stay
+    importable and constructible without it.
+    """
+    given = {
+        k: v
+        for k, v in (("app_config", app_config), ("user_config", user_config), ("userconfig", userconfig))
+        if v is not None
+    }
+
+    if len(given) > 1:
+        raise ValueError(
+            f"Specify only one of 'app_config', 'user_config' or 'userconfig', got {', '.join(map(repr, given))}."
+        )
+
+    for name in ("user_config", "userconfig"):
+        if name in given:
+            warnings.warn(
+                f"'{name}' is deprecated, use 'app_config' instead",
+                DeprecationWarning,
+                stacklevel=3,  # Point the warning at the caller of FDBTarget()
+            )
+
+    return next(iter(given.values()), None)
+
+
 class FDBTarget(SimpleTarget):
     _name = "fdb"
 
-    def __init__(self, fdb=None, config=None, app_config=None, userconfig=None, **kwargs):
+    def __init__(self, fdb=None, config=None, app_config=None, user_config=None, userconfig=None, **kwargs):
         super().__init__(**kwargs)
 
-        if userconfig is not None:
-            if app_config is not None:
-                raise ValueError("Specify only one of 'app_config' or 'userconfig', not both.")
-            warnings.warn(
-                "'userconfig' is deprecated, use 'app_config' instead",
-                DeprecationWarning,
-                stacklevel=2,
-            )
-            app_config = userconfig
+        app_config = _resolve_app_config(app_config, user_config, userconfig)
 
         self._fdb = fdb
         # named the earthkit-data way, see earthkit.data.sources.fdb.open_fdb()

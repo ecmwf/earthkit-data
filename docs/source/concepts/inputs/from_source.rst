@@ -976,6 +976,7 @@ fdb
   :param dict,str userconfig: Deprecated alias for ``app_config`` and will be removed in a future release. *Deprecated in version 1.2.0*
 
   Only one of ``app_config``, ``user_config`` and ``userconfig`` can be given, otherwise a ValueError is raised.
+
   :param request: Specify the request as a dictionary or a list/tuple of dicts, but current only one request is supported. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.

@@ -25,12 +25,7 @@ def handle_from_mars(values=None, metadata=None):
     assert "edition" not in metadata, "Metadata must not contain 'edition'"
 
     import numpy as np
-
-    try:
-        from pymetkit.encoder.mars2grib import Mars2Grib
-    except ImportError:
-        # pymetkit < 1.23
-        from pymetkit.experimental.mars2grib import Mars2Grib
+    from pymetkit.encoder.mars2grib import Mars2Grib
 
     from earthkit.data.readers.grib.handle import GribCodesHandle
 

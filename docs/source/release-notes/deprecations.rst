@@ -8,10 +8,10 @@ Version 1.4.1
 
 .. _deprecated-fdb-user-config:
 
-The ``user_config`` option of the ``fdb`` source has been renamed to ``app_config``
-+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
+The ``user_config`` option of the ``fdb`` source and target has been renamed to ``app_config``
+++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++++
 
-``pyfdb`` has renamed the ``user_config`` option of ``pyfdb.FDB()`` to ``app_config``, and earthkit-data follows it. The ``user_config`` and ``userconfig`` kwargs of the ``fdb`` source and the ``userconfig`` kwarg of the ``fdb`` target are still available for backward compatibility but are deprecated and will be removed in a future release. Use ``app_config`` instead. earthkit-data passes the configuration to ``pyfdb`` under the name the installed version expects, so ``app_config`` works with older ``pyfdb`` versions too. See :ref:`here <data-sources-fdb>` for details.
+``pyfdb`` has renamed the ``user_config`` option of ``pyfdb.FDB()`` to ``app_config``, and earthkit-data follows it. The ``user_config`` and ``userconfig`` kwargs of the ``fdb`` source and of the ``fdb`` target are still available for backward compatibility but are deprecated and will be removed in a future release. Use ``app_config`` instead. earthkit-data passes the configuration to ``pyfdb`` under the name the installed version expects, so ``app_config`` works with older ``pyfdb`` versions too. Note that before 1.4.1 the ``fdb`` target accepted neither ``app_config`` nor ``user_config``: such a kwarg was silently ignored when the target was created directly and raised an error when it was passed to :func:`to_target`. See :ref:`here <data-sources-fdb>` and :ref:`here <targets-fdb>` for details.
 
 .. _deprecated-1.1.1:
 
