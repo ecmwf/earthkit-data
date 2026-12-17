@@ -476,6 +476,7 @@ def _from_fdb(
     userconfig: Union[dict, str, None] = None,
     user_config: Union[dict, str, None] = None,
     lazy: bool = False,
+    fuzzy: bool = False,
     skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data:
@@ -489,6 +490,7 @@ def _from_fdb(
         userconfig=userconfig,
         user_config=user_config,
         lazy=lazy,
+        fuzzy=fuzzy,
         **_given(skip_unknown_warning=skip_unknown_warning),
         **request_kwargs,
     )

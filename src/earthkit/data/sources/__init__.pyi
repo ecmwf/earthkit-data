@@ -227,6 +227,7 @@ def from_source(
     userconfig: Union[dict, str, None] = None,
     user_config: Union[dict, str, None] = None,
     lazy: bool = False,
+    fuzzy: bool = False,
     skip_unknown_warning: bool | None = None,
     **request_kwargs: Any,
 ) -> Data: ...
