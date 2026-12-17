@@ -25,20 +25,80 @@ from earthkit.data.utils.request import RequestBuilder, RequestMapper
 
 LOG = logging.getLogger(__name__)
 
+# The names pyfdb.FDB() has given its application (formerly "user") configuration option,
+# newest first: "userconfig" before pyfdb 5, then "user_config", then "app_config", with
+# the older names kept by pyfdb as deprecated aliases for a while.
+_PYFDB_APP_CONFIG_NAMES = ("app_config", "user_config", "userconfig")
+
+
+def _pyfdb_app_config_name():
+    """Return the newest name under which the installed pyfdb.FDB() takes the application config.
+
+    It is determined on every call (it is cheap compared to creating an FDB), so that it always
+    follows the ``pyfdb`` module this module uses.
+    """
+    try:
+        params = inspect.signature(pyfdb.FDB).parameters
+    except (TypeError, ValueError):
+        params = {}
+
+    for name in _PYFDB_APP_CONFIG_NAMES:
+        if name in params:
+            return name
+
+    # the signature is not introspectable: "user_config" is accepted by every pyfdb >= 5
+    return "user_config"
+
+
+def open_fdb(fdb_kwargs):
+    """Create a ``pyfdb.FDB`` from options named the earthkit-data way.
+
+    Parameters
+    ----------
+    fdb_kwargs: dict
+        The options of ``pyfdb.FDB()``, with the application configuration under ``app_config``.
+        It is passed to pyfdb under the name the installed version expects.
+    """
+    kwargs = dict(fdb_kwargs)
+    if "app_config" in kwargs:
+        kwargs[_pyfdb_app_config_name()] = kwargs.pop("app_config")
+    return pyfdb.FDB(**kwargs)
+
+
+def _resolve_app_config(app_config=None, user_config=None, userconfig=None):
+    """Return the application configuration given under ``app_config`` or one of its deprecated aliases."""
+    given = {
+        k: v
+        for k, v in (("app_config", app_config), ("user_config", user_config), ("userconfig", userconfig))
+        if v is not None
+    }
+
+    if len(given) > 1:
+        raise ValueError(
+            f"Specify only one of 'app_config', 'user_config' or 'userconfig', got {', '.join(map(repr, given))}."
+        )
+
+    for name in ("user_config", "userconfig"):
+        if name in given:
+            warnings.warn(
+                f"'{name}' is deprecated, use 'app_config' instead",
+                DeprecationWarning,
+                stacklevel=3,  # Point the warning at the caller of FDBSource()
+            )
+
+    return next(iter(given.values()), None)
+
 
 class FDBSource(Source):
-    # pyfdb renamed the "userconfig" option of FDB() to "user_config". True when the
-    # installed pyfdb uses the new name. Lazily determined by _use_user_config_option().
-    _has_user_config_option = None
-
     def __init__(
         self,
         *args,
         request=None,
         stream=True,
         config=None,
-        userconfig=None,
+        app_config=None,
         user_config=None,
+        userconfig=None,
         lazy=False,
         skip_unknown_warning: bool | None = None,
         **kwargs,
@@ -49,23 +109,16 @@ class FDBSource(Source):
             if k in kwargs:
                 raise ValueError(f"Invalid argument '{k}' for FDBSource. Deprecated since 0.8.0.")
 
-        if userconfig is not None and user_config is not None:
-            raise ValueError("Specify only one of 'userconfig' or 'user_config', not both.")
-
-        if userconfig is not None:
-            warnings.warn(
-                "'userconfig' is deprecated, use 'user_config' instead",
-                DeprecationWarning,
-                stacklevel=2,  # Point the warning at the user's call site
-            )
-            user_config = userconfig
+        app_config = _resolve_app_config(app_config, user_config, userconfig)
 
         self.lazy = lazy
+        # The options of pyfdb.FDB(), named the earthkit-data way: open_fdb() renames them for the
+        # installed pyfdb. They also go back into from_source("fdb") for lazy retrieval.
         self._fdb_kwargs = {}
         if config is not None:
             self._fdb_kwargs["config"] = config
-        if user_config is not None:
-            self._fdb_kwargs["user_config" if self._use_user_config_option() else "userconfig"] = user_config
+        if app_config is not None:
+            self._fdb_kwargs["app_config"] = app_config
 
         self._stream_kwargs = dict()
         for k in ["read_all"]:
@@ -92,28 +145,8 @@ class FDBSource(Source):
 
         self.request = self.request[0]
 
-        if not (config or user_config):
+        if not (config or app_config):
             self._check_env()
-
-    @classmethod
-    def _use_user_config_option(cls):
-        """Tell whether pyfdb.FDB() takes the user config as "user_config" or as "userconfig".
-
-        Returns
-        -------
-        bool
-            True if pyfdb.FDB() accepts "user_config" (pyfdb >= 5), False if it only
-            accepts the legacy "userconfig" option.
-        """
-        if cls._has_user_config_option is None:
-            try:
-                params = inspect.signature(pyfdb.FDB.__init__).parameters
-                cls._has_user_config_option = "user_config" in params
-            except (TypeError, ValueError):
-                # the signature is not introspectable, assume the legacy option
-                cls._has_user_config_option = False
-
-        return cls._has_user_config_option
 
     def _check_env(self):
         fdb_home = os.environ.get("FDB_HOME", None)
@@ -127,7 +160,7 @@ class FDBSource(Source):
 
     def mutate(self):
         if not self.lazy:
-            fdb = pyfdb.FDB(**self._fdb_kwargs)
+            fdb = open_fdb(self._fdb_kwargs)
             if self.stream:
                 stream = fdb.retrieve(self.request)
                 if hasattr(stream, "open") and callable(stream.open):
@@ -196,7 +229,7 @@ class FDBRequestMapper(RequestMapper):
         r = []
         # check for pyfdb >=5
         has_new_api = hasattr(pyfdb, "ListElement")
-        fdb = pyfdb.FDB(**self.fdb_kwargs)
+        fdb = open_fdb(self.fdb_kwargs)
         if has_new_api:
             for el in fdb.list(self.request, level=3):
                 data = el.combined_key()
