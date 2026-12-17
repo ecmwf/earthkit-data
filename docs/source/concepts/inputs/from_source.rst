@@ -961,7 +961,7 @@ ewds
 fdb
 ---
 
-.. py:function:: from_source("fdb", *args, config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, skip_unknown_warning=None, **kwargs)
+.. py:function:: from_source("fdb", *args, config=None, app_config=None, user_config=None, userconfig=None, request=None, stream=True, lazy=False, skip_unknown_warning=None, **kwargs)
   :noindex:
 
   Retrieve data from the `FDB (Fields DataBase) <https://fields-database.readthedocs.io/en/latest/>`_.
@@ -971,8 +971,12 @@ fdb
   :param tuple \*args: Positional arguments representing request dictionaries. Each item can be dictionary or
           a list/tuple of dictionaries, but current only one request is supported. Specifying the request this way is still accepted but is discouraged, use ``request`` instead.
   :param dict,str config: The FDB configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 0.11.0*
-  :param dict,str user_config: The FDB user configuration directly passed to ``pyfdb.FDB()``. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 1.2.0*
-  :param dict,str userconfig: Deprecated alias for ``user_config`` and will be removed in a future release. When both ``user_config`` and ``userconfig`` are provided a ValueError is raised. *Deprecated in version 1.2.0*
+  :param dict,str app_config: The FDB application configuration passed to ``pyfdb.FDB()``, under the name the installed ``pyfdb`` version expects. If not provided, the configuration is either read from the environment or the default configuration is used. *New in version 1.4.1*
+  :param dict,str user_config: Deprecated alias for ``app_config`` and will be removed in a future release. *New in version 1.2.0, deprecated in version 1.4.1*
+  :param dict,str userconfig: Deprecated alias for ``app_config`` and will be removed in a future release. *Deprecated in version 1.2.0*
+
+  Only one of ``app_config``, ``user_config`` and ``userconfig`` can be given, otherwise a ValueError is raised.
+
   :param request: Specify the request as a dictionary or a list/tuple of dicts, but current only one request is supported. Specifying the request this way is the recommended approach. *New in version 0.18.0*
   :type request: dict, list/tuple of dicts, None
   :param bool stream: If ``True``, the data is read as a :ref:`stream <streams>`. Otherwise it is retrieved into a file and stored in the :ref:`cache <caching>`. Stream-based access only works for GRIB, BUFR and CoverageJson data. See details about streams :ref:`here <streams>`.
