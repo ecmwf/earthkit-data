@@ -9,6 +9,7 @@
 
 import inspect
 import io
+import json
 import logging
 import os
 import shutil
@@ -196,7 +197,11 @@ class FDBSource(Source, _FDBDataHandleResolver):
                 return StreamSource(stream, skip_unknown_warning=self.skip_unknown_warning, **self._stream_kwargs)
             else:
                 return FDBFileSource(
-                    fdb, self.request, fuzzy=self.fuzzy, skip_unknown_warning=self.skip_unknown_warning
+                    fdb,
+                    self.request,
+                    fuzzy=self.fuzzy,
+                    skip_unknown_warning=self.skip_unknown_warning,
+                    fdb_kwargs=self._fdb_kwargs,
                 )
         else:
             mapper = FDBRequestMapper(self.request, fuzzy=self.fuzzy, fdb_kwargs=self._fdb_kwargs)
@@ -207,11 +212,12 @@ class FDBSource(Source, _FDBDataHandleResolver):
 
 
 class FDBFileSource(FileSource, _FDBDataHandleResolver):
-    def __init__(self, fdb: "pyfdb.FDB", request, fuzzy=False, skip_unknown_warning=None):
+    def __init__(self, fdb: "pyfdb.FDB", request, fuzzy=False, skip_unknown_warning=None, fdb_kwargs=None):
         # the option is taken by name, so that the reader of the retrieved file finds it on this
         # source instead of getting it as an argument it does not know
         super().__init__(skip_unknown_warning=skip_unknown_warning)
         self.fdb = fdb
+        self.fdb_kwargs = fdb_kwargs or {}
         self.path = self._retrieve(request, fuzzy=fuzzy)
 
     def _retrieve(self, request, fuzzy=False):
@@ -221,11 +227,10 @@ class FDBFileSource(FileSource, _FDBDataHandleResolver):
                     with handle:
                         shutil.copyfileobj(handle, o)
 
-        return self._cache_file(
-            retrieve,
-            request,
-            hash_extra={"fuzzy": fuzzy},
-        )
+        # the FDB is part of the key: the same request sent to another FDB must not share the file
+        env = {k: os.environ.get(k) for k in ("FDB_HOME", "FDB5_CONFIG", "FDB5_CONFIG_FILE")}
+        fdb = json.loads(json.dumps({"kwargs": self.fdb_kwargs, "env": env}, default=str))
+        return self._cache_file(retrieve, request, hash_extra={"fuzzy": fuzzy, "fdb": fdb})
 
 
 class FDBRetriever:
