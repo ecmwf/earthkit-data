@@ -12,6 +12,7 @@ Xarray engine
     xarray_engine_step_ranges.ipynb
     xarray_engine_seasonal.ipynb
     xarray_engine_level.ipynb
+    xarray_engine_hybrid_levels.ipynb
     xarray_engine_ensemble.ipynb
     xarray_engine_chem.ipynb
     xarray_engine_wave_spectra.ipynb
