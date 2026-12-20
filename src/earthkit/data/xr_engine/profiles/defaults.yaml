@@ -38,6 +38,16 @@ direct_backend: false
 strict: false
 errors: raise
 allow_holes: false
+# surface pressure for the "ps" term of the hybrid vertical coordinate. A user value replaces
+# it as a whole. The kinds and the conditions of a kind are tried in the order they are listed.
+surface_pressure:
+  lnsp:
+  - metadata.paramId: 152
+  - parameter.variable: lnsp
+  sp:
+  - parameter.standard_name: surface_air_pressure
+  - metadata.paramId: 134
+  - parameter.variable: sp
 dim_roles:
   member: ensemble.member
   forecast_reference_time: time.forecast_reference_time
