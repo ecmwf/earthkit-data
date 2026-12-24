@@ -204,10 +204,25 @@ class GribCodesHandle(CodesHandle):
     # def get_data_points(self):
     #     return eccodes.codes_grib_get_data(self._handle)
 
-    def set_values(self, values):
+    def set_values(self, values, check_nans=False):
+        """Set the values in the handle.
+
+        When ``check_nans`` is True, NaNs are encoded as missing values with a bitmap.
+        Otherwise they are passed to ecCodes, which either fails or stores a valid
+        number (typically the minimum of the field) in their place.
+        """
         try:
             assert self.path is None, "Only cloned handles can have values changed"
-            eccodes.codes_set_values(self._handle, values.flatten())
+            values = values.flatten()
+            if check_nans:
+                # always set: with the default missing value of ecCodes (9999), valid values
+                # of 9999 would be lost when the message already has a bitmap
+                eccodes.codes_set(self._handle, "missingValue", CodesHandle.MISSING_VALUE)
+                missing = np.isnan(values)
+                if missing.any():
+                    values = np.where(missing, CodesHandle.MISSING_VALUE, values)
+                    eccodes.codes_set(self._handle, "bitmapPresent", 1)
+            eccodes.codes_set_values(self._handle, values)
         except Exception as e:
             LOG.error("Error setting values")
             LOG.exception(e)
