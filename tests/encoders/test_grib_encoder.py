@@ -84,6 +84,20 @@ def test_grib_encoder_missing_value_1(missing_value):
     assert not np.isnan(values[1])
 
 
+@pytest.mark.parametrize("_kwargs", [{}, {"metadata.step": 6}])
+def test_grib_encoder_template_values_with_nan(_kwargs):
+    f = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist()[0]
+
+    values = f.values + 1
+    values[[0, 10]] = np.nan
+    template = f.set(values=values)
+
+    r = create_encoder("grib").encode(template=template, **_kwargs)
+    f_r = r.to_field()
+    assert f_r.get("metadata.bitmapPresent") == 1
+    assert np.allclose(f_r.values, values, atol=0.01, equal_nan=True)
+
+
 @pytest.mark.parametrize("_args,_kwargs", [(("<f>",), {}), ((), {"data": "<f>"}), ((), {"template": "<f>"})])
 def test_grib_encoder_field_1(_args, _kwargs):
     f = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist()[0]
