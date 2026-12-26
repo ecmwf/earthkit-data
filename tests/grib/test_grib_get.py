@@ -780,6 +780,35 @@ def test_grib_get_message(fl_type):
     assert v[:4] == b"GRIB"
 
 
+@pytest.mark.parametrize("fl_type", FL_TYPES)
+def test_grib_get_message_matches_field_message(fl_type):
+    # get("metadata.message") always returns the message of the field itself. For array
+    # backed fields this contains the values stored in the array, which are not in the
+    # handle anymore.
+    f, _ = load_grib_data("test.grib", fl_type)
+    for field in f:
+        m = field.get("metadata.message")
+        assert m == field.message()
+        assert m[:4] == b"GRIB"
+        v = from_source("memory", m).to_fieldlist()[0].to_numpy(flatten=True)
+        assert np.allclose(v, field.to_numpy(flatten=True), atol=0.01)
+
+
+@pytest.mark.parametrize("fl_type", FL_TYPES)
+def test_grib_get_message_after_set_values(fl_type):
+    # the values set on the field are in the message returned by get()
+    f, _ = load_grib_data("test.grib", fl_type)
+    v = f[0].to_numpy(flatten=True) + 1
+    f1 = f[0].set(values=v)
+
+    m = f1.get("metadata.message")
+    assert m == f1.message()
+    assert np.allclose(from_source("memory", m).to_fieldlist()[0].to_numpy(flatten=True), v, atol=0.01)
+
+    # the original field is not modified
+    assert np.allclose(f[0].to_numpy(flatten=True), v - 1)
+
+
 @pytest.mark.parametrize("fl_type", FL_FILE)
 def test_grib_get_tilde_shortname(fl_type):
     # the shortName is ~ in the grib file

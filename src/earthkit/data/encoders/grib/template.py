@@ -53,7 +53,9 @@ LOG = logging.getLogger(__name__)
 #         return handle
 
 
-def handle_from_template(template, values_shape=None, field_metadata=None, clone=True):
+def handle_from_template(
+    template, values_shape=None, field_metadata=None, clone=True, check_nans=True, missing_value=None
+):
     """Create a new GribCodesHandle from a template, field or metadata.
 
     May modify existing metadata
@@ -70,6 +72,13 @@ def handle_from_template(template, values_shape=None, field_metadata=None, clone
         integer, or None. Any other value raises a :exc:`TypeError`.
     field_metadata: dict, optional
         Metadata to be set on the field before encoding.
+    check_nans: bool
+        When the ``template`` is a Field carrying its own values (and ``values_shape``
+        is None), check these values for NaNs and encode them as GRIB missing values
+        (see :meth:`GribCodesHandle.set_values`). Ignored for the other template types.
+    missing_value: float, optional
+        The value marking the NaNs when ``check_nans`` is True. None (the default)
+        uses the largest float32 value.
 
     Raises
     ------
@@ -89,13 +98,18 @@ def handle_from_template(template, values_shape=None, field_metadata=None, clone
                 field = create_grib_field(handle)
                 field = field.set(**field_metadata)
                 # it clones the handle internally, so we don't need to clone it again here
-                return handle_from_field(field)
+                return handle_from_field(field, check_nans=check_nans, missing_value=missing_value)
             return handle.clone() if clone else handle
 
         if isinstance(template, Field):
             if field_metadata:
                 template = template.set(**field_metadata)
-            return handle_from_field(template, values_shape=values_shape)
+            return handle_from_field(
+                template,
+                values_shape=values_shape,
+                check_nans=check_nans,
+                missing_value=missing_value,
+            )
         # GribMetadata or GribHandle
         elif hasattr(template, "handle"):
             handle = template.handle
@@ -144,7 +158,27 @@ def handle_from_template(template, values_shape=None, field_metadata=None, clone
     return None
 
 
-def handle_from_field(field, values_shape=None):
+def handle_from_field(field, values_shape=None, check_nans=True, missing_value=None):
+    """Create a new GribCodesHandle from a Field.
+
+    The field's handle is cloned and, unless ``values_shape`` is given (the
+    caller provides its own values later), the field's own values are written
+    back into the clone.
+
+    Parameters
+    ----------
+    field: Field
+        The field to encode.
+    values_shape: tuple, optional
+        The shape of the values which will be written into the handle later.
+        When provided, the field's own values are not written.
+    check_nans: bool
+        Check the field's values for NaNs and encode them as GRIB missing
+        values (see :meth:`GribCodesHandle.set_values`).
+    missing_value: float, optional
+        The value marking the NaNs when ``check_nans`` is True. None (the
+        default) uses the largest float32 value.
+    """
     r = {}
     field = field.sync()
     field._get_grib_context(r)
@@ -154,6 +188,12 @@ def handle_from_field(field, values_shape=None):
         handle = handle.clone()
         if values_shape is None:
             if "values" in r:
-                handle.set_values(r["values"], check_nans=True)
+                # the field's own values go back into the field's own message
+                handle.set_values(
+                    r["values"],
+                    check_nans=check_nans,
+                    missing_value=missing_value,
+                    check_size=True,
+                )
 
     return handle

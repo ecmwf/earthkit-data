@@ -117,7 +117,8 @@ class FieldList(Source, Encodable):
         array-like
             Array containing the values of all the fields. The return array is
             formed as the array of the flattened values extracted from each field by
-            :obj:`Field.values <earthkit.data.core.field.Field.values>`.
+            :obj:`Field.values <earthkit.data.core.field.Field.values>`. Points flagged as
+            missing in the underlying GRIB message are returned as NaN.
 
         See Also
         --------
@@ -164,7 +165,8 @@ class FieldList(Source, Encodable):
         -------
         ndarray
             Array containing the field values. It is formed as the array of values extracted by
-            :obj:`earthkit.data.core.field.Field.to_numpy` per field.
+            :obj:`earthkit.data.core.field.Field.to_numpy` per field. Points flagged as missing in
+            the underlying GRIB message are returned as NaN.
 
         See Also
         --------
@@ -211,7 +213,8 @@ class FieldList(Source, Encodable):
         -------
         array-like
             Array containing the field values. It is formed as the array of values extracted by
-            :obj:`earthkit.data.core.field.Field.to_array` per field.
+            :obj:`earthkit.data.core.field.Field.to_array` per field. Points flagged as missing in
+            the underlying GRIB message are returned as NaN.
 
         See Also
         --------

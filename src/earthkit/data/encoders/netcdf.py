@@ -89,6 +89,12 @@ class NetCDFEncoder(Encoder):
         target=None,
         **kwargs,
     ):
+        """Convert the data to an xarray object and wrap it as NetCDF encoded data.
+
+        The ``check_nans`` and ``missing_value`` arguments are accepted for compatibility
+        with the :class:`Encoder` interface, but they are not used: missing values are
+        represented with NaN and encoded by xarray itself.
+        """
         _kwargs = kwargs.copy()
         if data is not None:
             # TODO: find better way to check if the earthkit engine is used
