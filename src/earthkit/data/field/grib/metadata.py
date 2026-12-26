@@ -207,7 +207,7 @@ class GribMetadata:
             if not hasattr(data, "handle"):
                 data = owner.to_numpy(flatten=True)
                 handle = self._handle.clone()
-                handle.set_values(data)
+                handle.set_values(data, check_nans=True)
                 return handle.get_buffer()
 
         return self._handle.get_buffer()

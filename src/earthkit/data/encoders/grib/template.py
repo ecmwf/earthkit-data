@@ -154,6 +154,6 @@ def handle_from_field(field, values_shape=None):
         handle = handle.clone()
         if values_shape is None:
             if "values" in r:
-                handle.set_values(r["values"])
+                handle.set_values(r["values"], check_nans=True)
 
     return handle
