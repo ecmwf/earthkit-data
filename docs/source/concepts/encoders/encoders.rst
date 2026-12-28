@@ -65,18 +65,25 @@ All encoders expose an :meth:`encode` method:
     >>> result = enc.encode(values=arr, shortName="2t", step=6)
     >>> result.to_file(open("out.grib", "wb"))
 
-.. py:method:: Encoder.encode(data=None, values=None, metadata={}, template=None, check_nans=False, missing_value=9999, target=None, **kwargs)
+.. py:method:: Encoder.encode(data=None, values=None, check_nans=False, metadata={}, template=None, missing_value=9999, target=None, **kwargs)
 
    Encode *data* and return an :class:`EncodedData` object.
 
    :param data: Earthkit data object to encode (Field, FieldList, xarray Dataset/DataArray, …).
    :param values: Raw values array to encode.
+   :param bool check_nans: Replace ``NaN`` values with *missing_value* before encoding.
    :param dict metadata: Per-call metadata merged on top of the encoder's default metadata.
    :param template: Per-call template overriding the encoder's default template.
-   :param bool check_nans: Replace ``NaN`` values with *missing_value* before encoding.
-   :param missing_value: Replacement value used when *check_nans* is ``True``.
+   :param missing_value: Marker used for the ``NaN`` values replaced when *check_nans* is ``True``.
    :param target: Target object; some encoders use this to optimise the output format.
    :rtype: EncodedData
+
+   .. note::
+
+       ``check_nans`` and ``missing_value`` are only implemented by the :ref:`grib_encoder`,
+       which also uses a different default for ``check_nans`` (``True``). The NetCDF and Zarr
+       encoders accept both arguments but ignore them: they represent missing data with
+       ``NaN`` and rely on xarray's own encoding. The remaining encoders do not support them.
 
 
 Automatic encoder selection

@@ -275,11 +275,21 @@ class GribEncoder(Encoder):
         values: numpy.ndarray or None
             The values to encode. If None, the values will be taken from the ``data`` or
             ``template``. Takes precedence over the values in ``data`` or ``template``
-            if any of them are provided. If the values contain NaNs, they will be replaced with the
-            ``missing_value`` provided. Cannot be specified together with both ``data`` and
-            ``template``. It is mandatory when ``mars_metadata`` is used.
+            if any of them are provided. When ``check_nans`` is True and the values contain
+            NaNs, those points are encoded as GRIB missing values. Cannot be specified
+            together with both ``data`` and ``template``. It is mandatory when
+            ``mars_metadata`` is used.
         check_nans: bool
-            Check for NaNs in the values and replace them with ``missing_value``.
+            Check the encoded values for NaNs and replace them with GRIB missing values.
+            It applies to ``values``, to the values of ``data`` and to the values carried
+            by a ``template`` field. When True (the default) the NaN points are marked
+            missing (``bitmapPresent`` is set in the message) with the marker described
+            under ``missing_value``. Infinite values (+/-inf), NaNs in a spectral
+            (spherical harmonics) message and a non-finite ``missing_value`` raise a
+            :exc:`ValueError` before the message is modified. When False the values are
+            passed to ecCodes as they are: a raw NaN either fails (typically with an
+            ``eccodes.EncodingError`` for simple packing) or is stored as a valid number,
+            so this is a documented opt-out to be used with care.
         metadata: dict
             Metadata to encode. The keys can be ecCodes GRIB keys, optionally prefixed with "metadata.".
             The format independent keys from :py:class:`~earthkit.data.core.field.Field` metadata are also
@@ -295,10 +305,17 @@ class GribEncoder(Encoder):
             ``mars_metadata`` and ``values``. Takes precedence over the ``data`` in forming the new
             GRIB message, but the values are taken from the ``data`` if none are provided directly.
             Cannot be specified together with ``mars_metadata``, or together with both
-            ``data`` and ``values``.
+            ``data`` and ``values``. A Field preset in the constructor is treated exactly like one
+            passed here: the values it carries are encoded with the ``check_nans`` and
+            ``missing_value`` of this call.
         missing_value: float
-            The value to use for NaNs. Default is 9999, which is the default missing value used by ecCodes
-            when encoding with a template that does not have a valid "bitsPerValue" key.
+            The value used to mark the NaNs replaced when ``check_nans`` is True. Default
+            is 9999, a historical value kept for backward compatibility. It must be a
+            finite number, a :exc:`ValueError` is raised otherwise. When the data contains
+            a valid value equal to it, the marker falls back to the largest float32 value
+            and a warning is logged, so valid values are never lost. The marker is not
+            stored in the message (the missing points are recorded in the bitmap), it only
+            appears in the transient ecCodes key ``missingValue`` of the encoded handle.
         target: Target, None
             The target to write to. Used by the encoder to select a more efficient output path
             (e.g. writing an unchanged GRIB file directly instead of re-encoding it).
@@ -320,7 +337,12 @@ class GribEncoder(Encoder):
             useful for GRIB keys that are not part of the MARS vocabulary, such as ``bitsPerValue``. If a
             preset ``mars_metadata`` was given to the encoder constructor, it is merged with the
             ``mars_metadata`` provided here, with the latter taking precedence. If the GRIB message cannot
-            be built, a :exc:`RuntimeError` is raised. See :ref:`grib_encoder_mars` for more details.
+            be built, a :exc:`RuntimeError` is raised. ``values`` may contain NaN: they are handled with the
+            same rules as every other encoder path, using ``check_nans`` and ``missing_value`` (with
+            ``check_nans=True`` the NaN are stored as GRIB missing values with a bitmap and a valid value
+            equal to ``missing_value`` is never lost; ``+/-inf`` always raises a :exc:`ValueError`), so the
+            result does not depend on whether extra ``metadata`` is given. See :ref:`grib_encoder_mars` for
+            more details.
         kwargs: dict
             Additional metadata to encode.
 
@@ -367,6 +389,14 @@ class GribEncoder(Encoder):
         if template is None:
             template = self.template
             template_field = self._template_field
+            if template_field is not None:
+                # A Field preset in the constructor is stored as a handle built with
+                # the *constructor's* options, which already carries the field's
+                # values encoded with them. Use the field itself instead, so that its
+                # handle is built here with this call's ``check_nans`` and
+                # ``missing_value``, exactly like the per-call `encode(template=field)`
+                # route. `self.template` is left as it was for other readers.
+                template = template_field
         else:
             from earthkit.data import Field
 
@@ -447,7 +477,9 @@ class GribEncoder(Encoder):
             new_handle = None
             if mars_metadata:
                 try:
-                    new_handle = handle_from_mars(values, mars_metadata)
+                    new_handle = handle_from_mars(
+                        values, mars_metadata, check_nans=check_nans, missing_value=missing_value
+                    )
                     if new_handle is not None:
                         if field_metadata or ecc_metadata:
                             values = None
@@ -456,6 +488,12 @@ class GribEncoder(Encoder):
                         else:
                             return GribEncodedData(new_handle, template_field=template_field)
 
+                except ValueError:
+                    # the clear errors raised by the NaN handling in
+                    # handle_from_mars (e.g. +/-inf values, NaN in a spectral
+                    # message, an invalid missing_value) are meant to reach the
+                    # user as they are, exactly as on the other encoder paths.
+                    raise
                 except Exception as e:
                     raise RuntimeError("Failed to create handle from mars metadata") from e
 
@@ -464,6 +502,8 @@ class GribEncoder(Encoder):
                 values_shape=values.shape if values is not None else None,
                 ecc_metadata=ecc_metadata,
                 field_metadata=field_metadata,
+                check_nans=check_nans,
+                missing_value=missing_value,
             )
             new_handle = self._update_handle(handle, **kwargs)
             return GribEncodedData(new_handle, template_field=template_field)
@@ -572,7 +612,11 @@ class GribEncoder(Encoder):
             template = handle
 
         handle = self._create_handle(
-            values_shape=values.shape if values is not None else None, ecc_metadata=metadata, template=template
+            values_shape=values.shape if values is not None else None,
+            ecc_metadata=metadata,
+            template=template,
+            check_nans=kwargs.get("check_nans", True),
+            missing_value=kwargs.get("missing_value"),
         )
 
         new_handle = self._update_handle(handle, values=values, metadata=metadata, **kwargs)
@@ -603,14 +647,27 @@ class GribEncoder(Encoder):
         else:
             return None
 
-    def _create_handle(self, template=None, values_shape=None, ecc_metadata=None, field_metadata=None):
+    def _create_handle(
+        self,
+        template=None,
+        values_shape=None,
+        ecc_metadata=None,
+        field_metadata=None,
+        check_nans=True,
+        missing_value=None,
+    ):
 
         clone = True
         if template is None:
             template = self.template
             clone = False
         handle = handle_from_template(
-            template=template, values_shape=values_shape, field_metadata=field_metadata, clone=clone
+            template=template,
+            values_shape=values_shape,
+            field_metadata=field_metadata,
+            clone=clone,
+            check_nans=check_nans,
+            missing_value=missing_value,
         )
 
         if handle is None:
@@ -657,16 +714,6 @@ class GribEncoder(Encoder):
                     r["scanningMode"] = 0
                 r[k] = v
             metadata = r
-
-        if check_nans and values is not None:
-            import numpy as np
-
-            if np.isnan(values).any():
-                # missing_value = np.finfo(values.dtype).max
-                missing_value = missing_value
-                values = np.nan_to_num(values, nan=missing_value)
-                metadata["missingValue"] = missing_value
-                metadata["bitmapPresent"] = 1
 
         if str(metadata.get("edition")) == "1":
             for k in _NOT_IN_EDITION_1:
@@ -719,7 +766,12 @@ class GribEncoder(Encoder):
             handle.set(k, v)
 
         if values is not None:
-            handle.set_values(values)
+            # the NaN handling of the encoder lives in the one code path of
+            # GribCodesHandle.set_values: with check_nans=True it replaces NaN
+            # with a collision-free marker, sets the transient "missingValue" key
+            # and turns on the bitmap; with check_nans=False the values are passed
+            # to ecCodes as they are.
+            handle.set_values(values, check_nans=check_nans, missing_value=missing_value)
 
         return handle
 

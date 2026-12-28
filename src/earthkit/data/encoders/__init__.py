@@ -129,6 +129,8 @@ class Encoder(metaclass=ABCMeta):
             The values to encode.
         check_nans: bool
             If True, check for NaN values in the data and replace them with the ``missing_value``.
+            This is implemented by the GRIB encoder only (where the default is True); the NetCDF
+            and Zarr encoders accept the argument but ignore it.
         metadata: dict
             Metadata to use when encoding the data. When None,
             the metadata the :class:`Encoder` was created with will be used if available.
@@ -136,7 +138,9 @@ class Encoder(metaclass=ABCMeta):
             The template to use to encode the data. When None,
             the template the :class:`Encoder` was created with will be used if available.
         missing_value: number
-            The value to use for missing values.
+            The value to use for missing values. This is implemented by the GRIB encoder only;
+            the NetCDF and Zarr encoders accept the argument but ignore it. They represent
+            missing data with NaN and rely on xarray's own encoding.
         target: Target, None
             The target to write to. Can be used by the encoder to determine how to encode the data.
             When None, the encoder will determine the target from the data to write (if possible)

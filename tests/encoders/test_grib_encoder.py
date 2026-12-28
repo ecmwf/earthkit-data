@@ -11,9 +11,15 @@
 
 import datetime
 import json
+import os
+import sys
 
 import numpy as np
 import pytest
+
+sys.path.insert(0, os.path.normpath(os.path.join(os.path.dirname(__file__), "..", "grib")))
+
+from grib_fixtures import load_grib_data  # noqa: E402
 
 from earthkit.data import create_encoder, from_source
 from earthkit.data.utils.testing import (
@@ -85,14 +91,20 @@ def test_grib_encoder_missing_value_1(missing_value):
 
 
 @pytest.mark.parametrize("_kwargs", [{}, {"metadata.step": 6}])
-def test_grib_encoder_template_values_with_nan(_kwargs):
-    f = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist()[0]
+@pytest.mark.parametrize(
+    "fl_type",
+    ["file", ("numpy", None, np.float32), ("numpy", None, np.float64)],
+    ids=["file", "float32", "float64"],
+)
+def test_grib_encoder_template_values_with_nan(fl_type, _kwargs):
+    # the values of a Field used as a template are checked for NaNs and encoded
+    # as GRIB missing values (the default of check_nans is honoured for them)
+    f, _ = load_grib_data("test_single_with_missing.grib", fl_type, folder="data")
+    f = f[0]
+    values = f.to_numpy(flatten=True)
+    assert np.count_nonzero(np.isnan(values)) == 38
 
-    values = f.values + 1
-    values[[0, 10]] = np.nan
-    template = f.set(values=values)
-
-    r = create_encoder("grib").encode(template=template, **_kwargs)
+    r = create_encoder("grib").encode(template=f, **_kwargs)
     f_r = r.to_field()
     assert f_r.get("metadata.bitmapPresent") == 1
     assert np.allclose(f_r.values, values, atol=0.01, equal_nan=True)

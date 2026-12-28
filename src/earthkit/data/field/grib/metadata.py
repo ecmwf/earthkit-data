@@ -196,6 +196,19 @@ class GribMetadata:
     def message(self, deflate=False, owner=None):
         r"""Return a buffer containing the encoded message.
 
+        Parameters
+        ----------
+        deflate: bool
+            When True a headers-only message is returned: the handle is shrunk to the GRIB
+            headers, so the result carries the metadata of the field, but no values. It is
+            therefore independent of the values the field currently holds.
+        owner: Field, optional
+            The field this metadata belongs to. When it is given and its values are stored in
+            an array instead of the handle (array backed fields or fields modified with
+            ``Field.set(values=...)``), the values are encoded into the message. ``NaN`` becomes
+            a GRIB missing value, while infinite values and a number of values which does not
+            match the grid raise a ``ValueError``.
+
         Returns
         -------
         bytes
@@ -204,10 +217,13 @@ class GribMetadata:
             return self._handle.deflate().get_buffer()
         elif owner is not None:
             data = owner._components.get("data")
-            if not hasattr(data, "handle"):
+            # the values are stored in an array instead of the handle, so they have to be
+            # encoded into the message. Fields without any values (e.g. the headers-only
+            # reference fields of the xarray engine) keep the buffer of their handle.
+            if not hasattr(data, "handle") and data.get_values(copy=False) is not None:
                 data = owner.to_numpy(flatten=True)
                 handle = self._handle.clone()
-                handle.set_values(data, check_nans=True)
+                handle.set_values(data, check_nans=True, check_size=True)
                 return handle.get_buffer()
 
         return self._handle.get_buffer()

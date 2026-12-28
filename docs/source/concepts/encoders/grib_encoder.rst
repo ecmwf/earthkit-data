@@ -72,10 +72,16 @@ The encode() method
        Dataset/DataArray. Cannot be combined with both ``values`` and ``template``
        simultaneously.
    :param numpy.ndarray values: Raw values array. Takes precedence over any values carried
-       by ``data`` or ``template`` when provided. If the array contains ``NaN`` values
-       they are replaced with ``missing_value`` when ``check_nans=True``.
-   :param bool check_nans: When ``True`` (default), ``NaN`` values in ``values`` are
-       replaced with ``missing_value`` and ``bitmapPresent`` is set in the encoded message.
+       by ``data`` or ``template`` when provided. When ``check_nans=True`` (the default),
+       ``NaN`` entries are encoded as GRIB missing values, while ``+/-inf`` entries raise
+       :exc:`ValueError`. See :ref:`grib_encoder_nan`.
+   :param bool check_nans: When ``True`` (default), ``NaN`` values are encoded as GRIB
+       missing values (``bitmapPresent`` is set in the encoded message). It applies to
+       ``values``, to the values of ``data`` and to the values carried by a ``template``
+       field. When ``False`` the values are passed to ecCodes as they are: a raw ``NaN``
+       either fails, typically with an ``eccodes.EncodingError``, or is stored as a wrong
+       valid number, so this is a documented opt-out to be used with care. See
+       :ref:`grib_encoder_nan`.
    :param dict metadata: Per-call metadata merged on top of the encoder's preset metadata.
        Accepts ecCodes GRIB keys, keys prefixed with ``"metadata."``, and format-independent
        dotted keys such as ``"parameter.shortName"``.
@@ -83,7 +89,17 @@ The encode() method
        types are the same as for the constructor. Takes precedence over ``data`` when
        forming the GRIB handle, but values are still taken from ``data`` unless ``values``
        is also provided. Cannot be combined with both ``data`` and ``values``.
-   :param float missing_value: Replacement value for ``NaN`` entries. Default is ``9999``.
+       ``check_nans`` and ``missing_value`` also apply to the values carried by a template
+       :py:class:`~earthkit.data.core.field.Field`.
+   :param float missing_value: Marker used for the ``NaN`` entries replaced when
+       ``check_nans=True``. Default is ``9999``, a historical value kept for backward
+       compatibility. It is used only when ``check_nans=True`` and it must be a finite
+       number, a :exc:`ValueError` is raised otherwise. When the data also contains a valid
+       value equal to it, the marker falls back to the largest ``float32`` value and a
+       warning is logged, so valid values, including a valid ``9999``, are never lost. The
+       marker is not stored in the message (the missing points are recorded in the bitmap),
+       it only appears in the transient ecCodes key ``missingValue`` of the encoded handle.
+       See :ref:`grib_encoder_nan`.
    :param target: Target object passed through from :func:`~earthkit.data.to_target`. Some
        encoders use this to choose a more efficient output path (e.g. bypassing
        re-encoding when writing an unchanged GRIB file to disk).
@@ -211,6 +227,11 @@ The rules for this mode are:
   ``Failed to create handle from mars metadata``.
 - Using ``mars_metadata`` disables the fast path that writes unchanged GRIB data directly
   to the target file, so the message is always encoded.
+- ``values`` may contain ``NaN``: they follow the same rules as on every other encoder path,
+  using ``check_nans`` and ``missing_value`` (see :ref:`grib_encoder_nan`). The message is
+  built from a finite stand-in of the values and the real values are written into it
+  afterwards, so the result does not depend on whether extra ``metadata`` is given.
+  ``+/-inf`` raises :exc:`ValueError`.
 
 The ``mars_metadata`` argument can be combined with ``metadata`` and ``**kwargs``. In that
 case, encoding is a two step process: first the GRIB message is created from
@@ -242,7 +263,9 @@ Accepted template types:
    * - Type
      - Description
    * - :py:class:`~earthkit.data.core.field.Field`
-     - Any earthkit-data Field object. Its GRIB handle is cloned as the starting point.
+     - Any earthkit-data Field object. Its GRIB handle is cloned as the starting point and,
+       unless ``values`` or ``data`` provides new ones, its values are written back with the
+       ``check_nans`` and ``missing_value`` rules of :ref:`grib_encoder_nan`.
    * - ``GribCodesHandle``
      - An earthkit-data internal GRIB handle wrapper.
    * - ``bytes``
@@ -281,15 +304,75 @@ Keys are accepted in three formats:
   applied first to produce a base handle, then any plain ecCodes keys are applied on top.
 
 
+.. _grib_encoder_nan:
+
 NaN handling
 ------------
 
-When ``check_nans=True`` (the default), the encoder scans ``values`` for ``NaN`` entries.
-If any are found:
+The rules described here apply to every set of values the encoder writes: the ``values``
+argument, the values of ``data``, the values carried by a ``template`` field and the values
+encoded with ``mars_metadata``.
 
-- ``NaN`` values are replaced with ``missing_value`` (default ``9999``).
-- ``bitmapPresent = 1`` and ``missingValue = missing_value`` are set on the encoded
-  message automatically.
+When ``check_nans=True`` (the default), the values are scanned for ``NaN`` before they are
+written. When at least one is found:
+
+- The ``NaN`` points are encoded as GRIB missing values: ``bitmapPresent = 1`` is set in the
+  message and the missing points are recorded in the bitmap.
+- The marker used for the missing points is ``missing_value`` (default ``9999``, a
+  historical value kept for backward compatibility). When one of the valid values equals it,
+  the largest ``float32`` value is used as the marker instead and a warning is logged, so
+  valid values are never lost.
+- The marker is not stored in the message: the bitmap is what records the missing points.
+  ``missing_value`` only appears in the transient ecCodes key ``missingValue`` of the encoded
+  handle.
+
+The following raise :exc:`ValueError` before the message is modified:
+
+- ``+/-inf`` values, because GRIB cannot store infinite values.
+- ``NaN`` in a spectral (spherical harmonics) message, because its data section has no
+  bitmap.
+- a non-finite ``missing_value``.
+
+The number of values is not checked by the encoder: the values may define the grid of a
+sample template.
+
+When the message is read back, the points flagged as missing are returned as ``NaN``. A value
+equal to the largest ``float32`` value (3.4028235e38) is always read as missing: this is the
+convention used by the reader, so such a value cannot be stored as valid data when a bitmap
+is written.
+
+With ``check_nans=False`` the values are passed to ecCodes as they are and none of the checks
+above are made: a raw ``NaN`` either fails, typically with an ``eccodes.EncodingError``, or
+is stored as a wrong valid number. This is a documented opt-out, to be used with care.
+
+Encode a field with two ``NaN`` points:
+
+.. code-block:: python
+
+    import numpy as np
+
+    import earthkit.data as ekd
+
+    f = ekd.from_source("sample", "test.grib").to_fieldlist()[0]
+
+    values = f.values.copy()
+    values[:2] = np.nan
+
+    encoder = ekd.create_encoder("grib")
+    field = encoder.encode(values=values, template=f).to_field()
+
+    field.get("metadata.bitmapPresent")   # 1
+    np.isnan(field.values[:2])            # array([ True,  True])
+
+.. note::
+
+    GRIB2 complex packing (``grid_complex`` and ``grid_complex_spatial_differencing``)
+    treats values between 9998.9 and 9999.1 as undefined when the message is packed without
+    a bitmap, for example with ``check_nans=False`` or when the data has no ``NaN`` and the
+    template carries no bitmap. Such a valid value is dropped from the packed data. This is
+    a limitation of the ecCodes packer and it is not caused by this encoder. When this code
+    writes a bitmap, because the data contains ``NaN``, these values survive in
+    ``grid_complex``.
 
 
 Usage examples

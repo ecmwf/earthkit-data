@@ -66,6 +66,12 @@ class ZarrEncoder(Encoder):
         target=None,
         **kwargs,
     ):
+        """Convert the data to an xarray object and wrap it as Zarr encoded data.
+
+        The ``check_nans`` and ``missing_value`` arguments are accepted for compatibility
+        with the :class:`Encoder` interface, but they are not used: missing values are
+        represented with NaN and encoded by xarray and Zarr themselves.
+        """
         return ZarrEncodedData(data.to_xarray(add_earthkit_attrs=False))
 
     def _encode_field(self, field, *, target=None, **kwargs):

@@ -8,6 +8,7 @@
 #
 
 import logging
+import math
 import threading
 from abc import ABCMeta, abstractmethod
 
@@ -17,6 +18,95 @@ import numpy as np
 from earthkit.data.utils.message import CodesHandle, CodesReader
 
 LOG = logging.getLogger(__name__)
+
+
+def check_missing_value(missing_value):
+    """Return ``missing_value`` as a float, or None, raising on anything not finite.
+
+    ``None`` is a placeholder meaning "use the default" and is passed through.
+    NaN, +/-inf and non-numeric values raise ``ValueError``: they cannot work
+    as the equality marker GRIB uses to detect missing values (NaN never
+    equals anything, infinite values cannot be stored in a GRIB key).
+
+    Public because the ``mars_metadata`` route of the GRIB encoder
+    (:func:`earthkit.data.encoders.grib.mars.handle_from_mars`) validates the
+    marker it was given with the same rule, whether or not the values hold a
+    non-finite number.
+    """
+    if missing_value is None:
+        return None
+    try:
+        scalar = float(missing_value)
+    except (TypeError, ValueError):
+        raise ValueError(f"`missing_value` must be a finite number or None, got {missing_value!r}") from None
+    if not math.isfinite(scalar):
+        raise ValueError(f"`missing_value` must be a finite number or None, got {missing_value!r}")
+    return scalar
+
+
+def marker_is_exact(marker, dtype):
+    """Whether ``dtype`` holds ``marker`` exactly.
+
+    ``marker`` is a float64 value; casting it to a narrower float type rounds it,
+    or overflows it to inf, and casting it to an integer type is impossible when
+    it is outside the range of that type or is not a whole number. Anything which
+    cannot be cast holds the marker inexactly, so it answers ``False``: a dtype
+    which cannot hold the marker is, for a float dtype, a dtype in which no value
+    can equal it. This does not hold for integer dtypes: a marker outside their
+    range can still equal a value after conversion to a double (the maximum of
+    int64 becomes ``float(2**63)``), which is why `_marker_collides` does not use
+    this function for them.
+
+    The round trip is compared in float64 on purpose: comparing a numpy scalar of
+    a narrow dtype with a Python float would round the Python float the same way
+    (NEP 50) and report equality even when the value was rounded (9999 becomes
+    float16 10000, which then "equals" 9999).
+    """
+    try:
+        with np.errstate(over="ignore", invalid="ignore"):
+            casted = np.array(marker, dtype=dtype)
+        return float(casted) == float(marker)
+    except (OverflowError, ValueError, TypeError):
+        # e.g. the encoder's default marker 9999.0 and an int8 array: out of range
+        # for that dtype, which therefore cannot hold it exactly.
+        return False
+
+
+def _marker_collides(values, marker):
+    """Whether any value of the array ``values`` equals the double ``marker``.
+
+    ``values`` is neither copied nor modified. The comparison is always made in
+    float64, because that is the domain in which ecCodes rebuilds the bitmap: it
+    receives the values as doubles and compares them with the double set as
+    "missingValue". Which leaves two cases, pinned by tests in
+    tests/grib/test_grib_set_values.py:
+
+    - integer and bool dtype: no shortcut, the array is compared with the marker
+      as a double. The representability of the marker in the dtype is not the
+      question here: the maximum of int64 converts to the double float(2**63),
+      which is a marker that dtype cannot hold, and ecCodes marks every one of
+      those valid values missing. numpy promotes the integer array to float64
+      inside the comparison, buffering the cast, so this scans without making a
+      second array of the values;
+    - float dtype: a value which is not the marker cannot become the marker by
+      converting to a double, so when the dtype cannot hold the marker exactly
+      (`marker_is_exact`, the same rule which decides the dtype the marker is
+      written into) none of the values can equal it and the scan is skipped. When
+      the dtype does hold it, comparing with the Python float is exact in that
+      dtype (NEP 50).
+
+    Neither comparison can raise: the marker is a finite float (that is what
+    `check_missing_value` guarantees) and numpy compares an array of any integer,
+    bool or float dtype with such a float in float64, without a cast into the dtype
+    of the array (which is what `marker_is_exact` does, and which can overflow).
+    """
+    if values.size == 0:
+        return False
+    if values.dtype.kind in "iub":  # signed integer, unsigned integer, bool
+        return bool(np.any(values == np.float64(marker)))
+    if not marker_is_exact(marker, values.dtype):
+        return False
+    return bool(np.any(values == marker))
 
 
 class GribCodesFloatArrayAccessor:
@@ -204,29 +294,197 @@ class GribCodesHandle(CodesHandle):
     # def get_data_points(self):
     #     return eccodes.codes_grib_get_data(self._handle)
 
-    def set_values(self, values, check_nans=False):
+    def set_values(self, values, check_nans=False, missing_value=None, check_size=False):
         """Set the values in the handle.
 
-        When ``check_nans`` is True, NaNs are encoded as missing values with a bitmap.
-        Otherwise they are passed to ecCodes, which either fails or stores a valid
-        number (typically the minimum of the field) in their place.
+        When ``check_nans`` is True, NaNs are encoded as GRIB missing values
+        with a bitmap. Otherwise they are passed to ecCodes as they are, which
+        either fails or stores a valid number (typically the minimum of the
+        field) in their place. The default is False so that this low-level
+        method stays a pure pass-through for callers which do their own
+        checking; the higher level paths (``Field.message()``, the GRIB
+        encoder and its templates) pass True explicitly.
+
+        ``missing_value`` is the value which marks the missing points in the
+        encoded message. It is only used when ``check_nans`` is True and must
+        be a finite number or None (the default float32 max); NaN, +/-inf and
+        non-numeric values raise ``ValueError``.
+
+        The marker actually written is the first of ``missing_value`` and
+        float32 max which does not equal any valid (non-NaN) value; a warning
+        is logged when ``missing_value`` had to be replaced. If even float32
+        max is a valid value, that point becomes missing, which is the
+        convention of the reader (see `get_values`); a warning is logged then
+        too. Valid values are never otherwise touched: in particular, a valid
+        9999 is not lost when the message already has a bitmap, because the
+        bitmap is rebuilt by comparing every value to the marker. The equality
+        is the exact one: a marker which the dtype of ``values`` cannot hold
+        exactly (9999 in a float16 array) equals none of its values, and the
+        array the NaN are replaced in is then built as float64, so that the
+        marker reaches ecCodes unrounded.
+
+        ``values`` is never modified: NaNs are replaced in a copy. When all
+        the values are finite no array is copied and the only scan done is
+        the one checking finiteness.
+
+        With ``check_nans=True`` the following raise ``ValueError``, before
+        the handle is modified: +/-inf in the values (GRIB cannot store them)
+        and any NaN in a spectral (spherical harmonics) message (its data
+        section has no bitmap).
+
+        ``check_size``, which works with either value of ``check_nans``,
+        raises ``ValueError`` when the number of elements of ``values`` does
+        not match the number of datapoints of the message. It is opt-in
+        because a message may legitimately be resized by the values written
+        into it: the encoder lets ``values`` define the grid of a sample
+        template, so it must not pass ``check_size``. Callers which write the
+        values of an existing field back into that field's own message pass
+        True.
         """
         try:
             assert self.path is None, "Only cloned handles can have values changed"
-            values = values.flatten()
+            if check_size:
+                self._check_number_of_values(np.asarray(values))
             if check_nans:
-                # always set: with the default missing value of ecCodes (9999), valid values
-                # of 9999 would be lost when the message already has a bitmap
-                eccodes.codes_set(self._handle, "missingValue", CodesHandle.MISSING_VALUE)
-                missing = np.isnan(values)
-                if missing.any():
-                    values = np.where(missing, CodesHandle.MISSING_VALUE, values)
+                values, marker, has_nan = self._values_with_missing_values(values, missing_value)
+                # "missingValue" is a transient ecCodes key: it is never stored
+                # in the message, but when values are written into a message
+                # which has (or gets) a bitmap, ecCodes rebuilds the bitmap by
+                # comparing every value to it. It is only set when the message
+                # has or gets a bitmap, so that all other handles are left
+                # exactly as they were found.
+                if marker is not None:
+                    eccodes.codes_set(self._handle, "missingValue", marker)
+                if has_nan:
                     eccodes.codes_set(self._handle, "bitmapPresent", 1)
+            else:
+                values = np.asarray(values).flatten()
             eccodes.codes_set_values(self._handle, values)
+        except ValueError:
+            # the errors raised by this method, which are meant to be seen by
+            # the user as they are. EcCodes errors are not ValueError
+            # subclasses and keep the logging below.
+            raise
         except Exception as e:
             LOG.error("Error setting values")
             LOG.exception(e)
             raise
+
+    def _values_with_missing_values(self, values, missing_value):
+        """Prepare ``values`` for ecCodes, replacing NaN with a GRIB marker.
+
+        Returns ``(values, marker, has_nan)``: the array to write (the
+        caller's own when it can be written as it is, a copy when NaNs had to
+        be replaced), the value to set as ``missingValue`` (None when the
+        handle must keep the one it has) and whether NaNs were replaced.
+
+        Raises
+        ------
+        ValueError
+            For infinite values, NaN in a spectral message and a
+            non-finite ``missing_value``. Everything which can fail is
+            checked before any handle key is set.
+        """
+        # for a contiguous array `ravel` is a view: nothing is copied here
+        flat = np.asarray(values).ravel()
+        missing_value = check_missing_value(missing_value)
+
+        finite = np.isfinite(flat)
+        if not finite.all():
+            bad = flat[~finite]
+            if not np.isnan(bad).all():
+                n_inf = int(np.count_nonzero(~np.isnan(bad)))
+                raise ValueError(
+                    f"Cannot write {n_inf} infinite value(s) into a GRIB message: GRIB cannot "
+                    "store +/-inf. Replace them with finite values, or use check_nans=False."
+                )
+            if self._is_spectral():
+                raise ValueError(
+                    "Cannot write NaN values into a spectral (spherical harmonics) GRIB message: "
+                    "its data section has no bitmap, so missing values cannot be represented. "
+                    "Use a gridded template, or replace the NaNs, or use check_nans=False."
+                )
+            # flat is passed as the valid values: NaN never equals any marker,
+            # so the comparison below ignores the missing positions without
+            # materialising a copy of the valid ones
+            marker = self._missing_value_marker(flat, missing_value)
+            if marker_is_exact(marker, flat.dtype):
+                # the dtype of the array holds the marker exactly: np.where keeps
+                # it, so no extra memory is used
+                replaced = np.where(finite, flat, marker)
+            else:
+                # ecCodes rebuilds the bitmap by comparing the values, converted to
+                # double, with the double set as "missingValue". Under NEP 50
+                # np.where() rounds a Python float marker to the dtype of the
+                # array (9999 becomes float16 10000), which would leave the
+                # replaced points unequal to that marker and turn them into valid
+                # data. float64 is the dtype of the marker: build the replacement
+                # in it, which is also what is passed to ecCodes.
+                replaced = np.where(finite, flat, np.float64(marker))
+            return replaced, marker, True
+
+        if self._has_bitmap():
+            # ecCodes rebuilds the bitmap when the values are written; the
+            # handle's missing value must not equal any valid value, or that
+            # value would be marked missing.
+            return flat, self._missing_value_marker(flat, missing_value), False
+
+        return flat, None, False
+
+    def _check_number_of_values(self, values):
+        """Check the number of elements of ``values`` against the message.
+
+        Only called by `set_values` when ``check_size`` is True: a message may
+        be resized by the values written into it (the encoder uses this to let
+        ``values`` define the grid of a sample template).
+
+        The size of the data section is the number of datapoints, which for a
+        message with a bitmap is larger than the number of coded values.
+        ``numberOfDataPoints`` is the key which matches the values array for
+        every template (GRIB1/GRIB2, regular, reduced and spectral), as a run
+        over all the GRIB files of the test data showed.
+        """
+        n = self.get("numberOfDataPoints", ktype=int, default=None)
+        if n is not None and values.size != n:
+            raise ValueError(f"Expected {n} values, but the array has {values.size}")
+
+    def _missing_value_marker(self, valid, missing_value):
+        """Return the value to mark missing points, free of collisions.
+
+        ``valid`` holds the values which will be written as they are (NaNs
+        included, which never compare equal to anything); the marker must not
+        equal any of them, because ecCodes detects the missing points by
+        comparing every value to the marker.
+
+        The comparison is the exact one, in float64: ecCodes receives the values
+        as double and compares them with the double written into "missingValue".
+        An integer or bool array is therefore scanned in that domain, where its
+        values may round to a marker the dtype itself cannot hold; for a float
+        dtype a marker the dtype cannot hold exactly equals none of the values and
+        needs no scan at all. See `_marker_collides`, which also states the rule
+        that chooses the dtype of the array the marker is written into (with
+        `_values_with_missing_values`).
+        """
+        if missing_value is not None and _marker_collides(valid, missing_value):
+            LOG.warning(
+                "The GRIB missing value %r equals a valid value: using float32 max instead.",
+                missing_value,
+            )
+            missing_value = None
+        if missing_value is not None:
+            return float(missing_value)
+        if _marker_collides(valid, CodesHandle.MISSING_VALUE):
+            LOG.warning("float32 max equals a valid value: it will be encoded as missing and read back as NaN.")
+        return CodesHandle.MISSING_VALUE
+
+    def _is_spectral(self):
+        # "isGridded" is 0 for spectral (spherical harmonics) messages and 1
+        # for the spatial ones. A run over all the GRIB files of the test data
+        # and the ecCodes samples showed no false positive.
+        return self.get("isGridded", ktype=int, default=1) == 0
+
+    def _has_bitmap(self):
+        return self.get("bitmapPresent", ktype=int, default=0) == 1
 
 
 class GribCodesReader(CodesReader):
