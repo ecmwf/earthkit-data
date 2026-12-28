@@ -42,6 +42,7 @@ The following optional extras are available:
     - cds: provides access to the :ref:`data-sources-cds`, :ref:`data-sources-ads` and :ref:`data-sources-ewds` sources
     - cmems: provides access to the :ref:`data-sources-cmems` source
     - covjsonkit: provides access to CoverageJSON data served by the :ref:`data-sources-polytope` source
+    - dss: provides access to the :ref:`data-sources-dss` source (new in version *1.5.0*)
     - ecmwf-opendata: provides access to the :ref:`data-sources-eod`
     - fdb: provides access to the :ref:`data-sources-fdb` source
     - geotiff: adds GeoTIFF support (new in version *0.11.0*). Please note that this is not included in the ``[all]`` option and has to be invoked separately.
