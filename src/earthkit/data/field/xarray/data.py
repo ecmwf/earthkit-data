@@ -13,6 +13,7 @@ from typing import Any
 from earthkit.utils.array import array_namespace as eku_array_namespace
 
 from earthkit.data.field.handler.data import DataFieldComponentHandler
+from earthkit.data.utils.array import compute_if_chunked
 
 LOG = logging.getLogger(__name__)
 
@@ -37,7 +38,7 @@ class XArrayData(DataFieldComponentHandler):
 
     def get_values(self, dtype=None, copy=True):
         """Get the values stored in the field as an array."""
-        values = self.selection.values
+        values = compute_if_chunked(self.selection).values
         if copy or dtype is not None:
             self.xp = eku_array_namespace(values)
             values = self.xp.asarray(values, dtype=dtype, copy=copy)

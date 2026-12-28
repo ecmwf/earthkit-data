@@ -12,6 +12,30 @@ import math
 from earthkit.utils.array import array_namespace
 
 
+def compute_if_chunked(data_array):
+    """Return the xarray DataArray computed when it holds a chunked (e.g. Dask) array.
+
+    ``DataArray.values`` and ``DataArray.to_numpy`` drop the mask of a Dask array with
+    masked chunks when the ``_meta`` of the Dask array does not tell that they are masked.
+    ``DataArray.compute`` replaces the masked values with NaN, as Xarray does for a masked
+    NumPy array, so it has to be called first.
+
+    Parameters
+    ----------
+    data_array: xarray.DataArray or any other object
+        The object to compute. The object itself is not modified.
+
+    Returns
+    -------
+    xarray.DataArray or object
+        The computed DataArray. Masked integers are converted to floats. When ``data_array`` is
+        not chunked it is returned as is.
+    """
+    if getattr(data_array, "chunks", None) is not None:
+        return data_array.compute()
+    return data_array
+
+
 def flatten_array(array):
     """Flatten the array without copying the data.
 

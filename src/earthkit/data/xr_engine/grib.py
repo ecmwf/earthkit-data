@@ -11,6 +11,7 @@ import datetime
 import logging
 from itertools import product
 
+from earthkit.data.utils.array import compute_if_chunked
 from earthkit.data.utils.dates import (
     date_to_grib,
     datetime_to_grib,
@@ -159,7 +160,7 @@ def data_array_to_fields(da, reference_field=None, metadata=None):
 
         field = encoder.encode(
             data=reference_field,
-            values=xa_field.values,
+            values=compute_if_chunked(xa_field).values,
             metadata=grib_metadata,
         )
 

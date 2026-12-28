@@ -17,7 +17,7 @@ import pytest
 from earthkit.data import create_encoder, from_source, to_target
 from earthkit.data.core.temporary import temp_file
 from earthkit.data.utils.dates import datetime_to_grib, to_datetime
-from earthkit.data.utils.testing import earthkit_remote_test_data_file
+from earthkit.data.utils.testing import earthkit_examples_file, earthkit_remote_test_data_file
 
 
 @pytest.mark.cache
@@ -597,3 +597,35 @@ def test_xr_engine_write_forecast_per_month():
 
     for f, f_ref in zip(r, ref):
         assert f.metadata(keys) == f_ref, f"Expected: {f_ref}\nGot: {f.metadata(keys)}"
+
+
+@pytest.mark.cache
+@pytest.mark.parametrize("method", ["to_fieldlist", "to_target"])
+@pytest.mark.parametrize("array", ["numpy", "dask"])
+def test_xr_engine_write_masked_values_to_grib(array, method):
+    import dask
+    import dask.array as da
+
+    ds = from_source("file", earthkit_examples_file("test.grib")).to_fieldlist().to_xarray()
+    data = ds["2t"]
+
+    ref = data.values.copy()
+    mask = np.zeros(ref.shape, dtype=bool)
+    mask[0, 3] = True
+    vals = np.ma.masked_array(np.where(mask, 999.0, ref), mask=mask)
+    ref[mask] = np.nan
+
+    if array == "dask":
+        # the Dask array does not tell that its chunk is masked
+        vals = da.from_delayed(dask.delayed(vals), shape=ref.shape, dtype=ref.dtype)
+
+    data = data.copy(data=vals)
+
+    if method == "to_fieldlist":
+        v = data.earthkit.to_fieldlist()[0].to_numpy()
+    else:
+        with temp_file() as path:
+            data.earthkit.to_target("file", path, encoder="grib")
+            v = from_source("file", path).to_fieldlist()[0].to_numpy()
+
+    np.testing.assert_allclose(v, ref, atol=1e-2)
