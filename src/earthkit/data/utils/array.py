@@ -15,6 +15,9 @@ from earthkit.utils.array import array_namespace
 def compute_if_chunked(data_array):
     """Return the xarray DataArray computed when it holds a chunked (e.g. Dask) array.
 
+    Only the values are computed: the coordinates without an index, which can be lazy
+    too, are dropped from the computed DataArray.
+
     ``DataArray.values`` and ``DataArray.to_numpy`` drop the mask of a Dask array with
     masked chunks when the ``_meta`` of the Dask array does not tell that they are masked.
     ``DataArray.compute`` replaces the masked values with NaN, as Xarray does for a masked
@@ -32,7 +35,7 @@ def compute_if_chunked(data_array):
         not chunked it is returned as is.
     """
     if getattr(data_array, "chunks", None) is not None:
-        return data_array.compute()
+        return data_array.reset_coords(drop=True).compute()
     return data_array
 
 

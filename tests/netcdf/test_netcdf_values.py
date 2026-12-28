@@ -330,6 +330,22 @@ def test_xarray_dask_values_without_mask(dtype):
     assert ds["t"].chunks is not None
 
 
+def test_xarray_dask_values_do_not_load_coordinates():
+    import dask
+    import dask.array as da
+
+    def _fail():
+        raise RuntimeError("the coordinate must not be loaded")
+
+    ds = _masked_dataset("delayed")
+    aux = da.from_delayed(dask.delayed(_fail)(), shape=(2, 2), dtype=float)
+    ds = ds.assign_coords(aux=(("latitude", "longitude"), aux))
+
+    ref = np.array([[1.0, np.nan], [3.0, 4.0]])
+    np.testing.assert_array_equal(from_object(ds).to_fieldlist()[0].to_numpy(), ref)
+    np.testing.assert_array_equal(from_object(ds["t"]).to_numpy(), ref)
+
+
 if __name__ == "__main__":
     from earthkit.data.utils.testing import main
 
