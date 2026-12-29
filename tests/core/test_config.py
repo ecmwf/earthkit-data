@@ -10,6 +10,7 @@
 #
 
 import os
+import sys
 
 import pytest
 
@@ -276,6 +277,194 @@ def test_config_env(monkeypatch, value, error):
             config.get("url-download-timeout")
 
     # config.autosave = v_ori
+
+
+def test_config_save_import_permission_error_warns_without_traceback(monkeypatch, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    def fail_perm(path, cfg):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(config_mod, "save_config", fail_perm)
+
+    cfg = config_mod.Config("/readonly/config.yaml", dict(config_mod.DEFAULTS))
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg._save(warn_on_readonly=True)
+
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None
+    assert "/readonly/config.yaml" in caplog.records[0].getMessage()
+    assert "settings will not be saved" in caplog.records[0].getMessage()
+
+
+def test_config_save_erofs_warns_without_traceback(monkeypatch, caplog):
+    import errno
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    def fail_erofs(path, cfg):
+        raise OSError(errno.EROFS, "Read-only file system", path)
+
+    monkeypatch.setattr(config_mod, "save_config", fail_erofs)
+
+    cfg = config_mod.Config("/readonly/config.yaml", dict(config_mod.DEFAULTS))
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg._save(warn_on_readonly=True)
+
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None
+
+
+def test_config_set_readonly_logs_error_without_traceback(monkeypatch, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    def fail_perm(path, cfg):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(config_mod, "save_config", fail_perm)
+
+    cfg = config_mod.Config("/readonly/config.yaml", dict(config_mod.DEFAULTS))
+    monkeypatch.setattr(cfg, "_auto_save_config", True)
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg.set("cache-policy", "temporary")
+
+    assert cfg.get("cache-policy") == "temporary"
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+    assert caplog.records[0].exc_info is None
+    assert "settings will not be saved" in caplog.records[0].getMessage()
+
+
+@pytest.mark.parametrize(
+    "exc",
+    [
+        IsADirectoryError(21, "Is a directory", "/tmp/config.yaml"),
+        OSError(28, "No space left on device", "/tmp/config.yaml"),
+        RuntimeError("boom"),
+    ],
+)
+def test_config_save_non_readonly_error_logs_error_with_traceback(monkeypatch, caplog, exc):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    def fail_save(path, cfg):
+        raise exc
+
+    monkeypatch.setattr(config_mod, "save_config", fail_save)
+
+    cfg = config_mod.Config("/tmp/config.yaml", dict(config_mod.DEFAULTS))
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg._save(warn_on_readonly=True)
+
+    assert [r.levelname for r in caplog.records] == ["ERROR"]
+    assert caplog.records[0].exc_info is not None
+
+
+def test_init_config_readonly_dir_creation_warns_and_uses_defaults(monkeypatch, tmp_path, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    readonly_cfg = tmp_path / "no_perm" / "config.yaml"
+    monkeypatch.setenv("EARTHKIT_DATA_CONFIG_FILE", str(readonly_cfg))
+
+    def fail_makedirs(*args, **kwargs):
+        raise PermissionError(13, "Permission denied", str(readonly_cfg.parent))
+
+    monkeypatch.setattr(config_mod.os, "makedirs", fail_makedirs)
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg_path = config_mod._init_config_file()
+        loaded, should_save = config_mod._init_config(cfg_path)
+
+    assert loaded == config_mod.DEFAULTS
+    assert should_save is False
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None
+
+
+def test_init_config_readonly_initial_save_warns_without_traceback(monkeypatch, tmp_path, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    cfg_dir = tmp_path / "existing_ro_dir"
+    cfg_dir.mkdir()
+    readonly_cfg = cfg_dir / "config.yaml"
+    monkeypatch.setenv("EARTHKIT_DATA_CONFIG_FILE", str(readonly_cfg))
+    monkeypatch.setattr(config_mod, "_migrate_old_config", lambda path: False)
+
+    def fail_perm(path, cfg):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(config_mod, "save_config", fail_perm)
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        cfg_path = config_mod._init_config_file()
+        loaded, should_save = config_mod._init_config(cfg_path)
+
+    assert loaded == config_mod.DEFAULTS
+    assert should_save is False
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None
+    assert "settings will not be saved" in caplog.records[0].getMessage()
+
+
+def test_migrate_old_config_readonly_warns_without_traceback(monkeypatch, tmp_path, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    old_cfg = tmp_path / "old_settings.yaml"
+    old_cfg.write_text("cache-policy: user\n", encoding="utf-8")
+    monkeypatch.setattr(config_mod, "OLD_CONFIG_FILE", str(old_cfg))
+
+    def fail_perm(path, cfg):
+        raise PermissionError(13, "Permission denied", path)
+
+    monkeypatch.setattr(config_mod, "save_config", fail_perm)
+
+    with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+        migrated = config_mod._migrate_old_config(str(tmp_path / "readonly" / "config.yaml"))
+
+    assert migrated is False
+    assert [r.levelname for r in caplog.records] == ["WARNING"]
+    assert caplog.records[0].exc_info is None
+    assert "settings will not be saved" in caplog.records[0].getMessage()
+
+
+@pytest.mark.skipif(
+    sys.platform == "win32" or (hasattr(os, "geteuid") and os.geteuid() == 0),
+    reason="requires non-root POSIX directory permissions",
+)
+def test_init_config_real_readonly_directory_chmod(monkeypatch, tmp_path, caplog):
+    import logging
+
+    from earthkit.data.core import config as config_mod
+
+    ro_dir = tmp_path / "ro_home"
+    ro_dir.mkdir()
+    os.chmod(ro_dir, 0o500)
+    try:
+        readonly_cfg = ro_dir / "config.yaml"
+        monkeypatch.setenv("EARTHKIT_DATA_CONFIG_FILE", str(readonly_cfg))
+        monkeypatch.setattr(config_mod, "_migrate_old_config", lambda path: False)
+
+        with caplog.at_level(logging.WARNING, logger="earthkit.data.core.config"):
+            cfg_path = config_mod._init_config_file()
+            loaded, should_save = config_mod._init_config(cfg_path)
+
+        assert loaded == config_mod.DEFAULTS
+        assert should_save is False
+        assert [r.levelname for r in caplog.records] == ["WARNING"]
+        assert caplog.records[0].exc_info is None
+    finally:
+        os.chmod(ro_dir, 0o700)
 
 
 if __name__ == "__main__":

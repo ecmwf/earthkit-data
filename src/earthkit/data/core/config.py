@@ -7,6 +7,7 @@
 # nor does it submit to any jurisdiction.
 #
 
+import errno
 import functools
 import getpass
 import logging
@@ -293,6 +294,20 @@ def forward(func):
     return wrapped
 
 
+def _is_readonly_error(exc):
+    return isinstance(exc, PermissionError) or (
+        isinstance(exc, OSError) and exc.errno in (errno.EACCES, errno.EPERM, errno.EROFS)
+    )
+
+
+def _log_config_write_error(message, exc, *, warn_on_readonly=False):
+    if _is_readonly_error(exc):
+        log = LOG.warning if warn_on_readonly else LOG.error
+        log("%s (%s); settings will not be saved", message, exc)
+    else:
+        LOG.error("%s", message, exc_info=True)
+
+
 def save_config(path, config):
     LOG.debug("Saving config")
     from filelock import FileLock
@@ -559,17 +574,17 @@ class Config:
     def on_change(self, callback: Callable[[], None]):
         self._callbacks.append(callback)
 
-    def _save(self):
+    def _save(self, *, warn_on_readonly=False):
         if self._config_yaml is None:
             return
 
         try:
             save_config(self._config_yaml, self._config)
-        except Exception:
-            LOG.error(
-                "Cannot save earthkit-data config (%s)",
-                self._config_yaml,
-                exc_info=True,
+        except Exception as e:
+            _log_config_write_error(
+                f"Cannot save earthkit-data config ({self._config_yaml})",
+                e,
+                warn_on_readonly=warn_on_readonly,
             )
 
     @forward
@@ -666,10 +681,11 @@ def _migrate_old_config(config_file):
                 config.update(s)
                 save_config(config_file, config)
                 return True
-        except Exception:
-            LOG.error(
+        except Exception as e:
+            _log_config_write_error(
                 f"Cannot migrate old settings to earthkit-data config file={config_file}",
-                exc_info=True,
+                e,
+                warn_on_readonly=True,
             )
     return False
 
@@ -693,10 +709,11 @@ def _init_config_file():
             ori_mask = os.umask(0o077)
             os.makedirs(config_dir, 0o700)
             os.umask(ori_mask)
-    except Exception:
-        LOG.error(
+    except Exception as e:
+        _log_config_write_error(
             f"Cannot create earthkit-data config directory={config_dir}",
-            exc_info=True,
+            e,
+            warn_on_readonly=True,
         )
 
     if os.path.exists(config_dir):
@@ -704,10 +721,11 @@ def _init_config_file():
             if not os.path.exists(config_file):
                 if not _migrate_old_config(config_file):
                     save_config(config_file, DEFAULTS)
-        except Exception:
-            LOG.error(
+        except Exception as e:
+            _log_config_write_error(
                 f"Cannot save settings to earthkit-data config file={config_file}",
-                exc_info=True,
+                e,
+                warn_on_readonly=True,
             )
 
     return config_file
@@ -716,6 +734,8 @@ def _init_config_file():
 def _init_config(config_yaml):
     save = False
     config = dict(**DEFAULTS)
+    if not os.path.exists(config_yaml):
+        return config, save
     try:
         with open(config_yaml) as f:
             s = yaml.load(f, Loader=yaml.SafeLoader)
@@ -746,4 +766,4 @@ config, save = _init_config(config_yaml)
 
 CONFIG = Config(config_yaml, config)
 if save:
-    CONFIG._save()
+    CONFIG._save(warn_on_readonly=True)
