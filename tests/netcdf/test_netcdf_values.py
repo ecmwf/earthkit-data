@@ -12,6 +12,7 @@
 import numpy as np
 import pytest
 
+from earthkit.data import from_object
 from earthkit.data.utils.testing import earthkit_examples_file, load_nc_or_xr_source
 
 
@@ -254,6 +255,95 @@ def test_netcdf_immutable_values(mode):
 
     assert f.values is not f.values
     assert not np.shares_memory(f.values, f.values)
+
+
+def _mask_999(v):
+    return np.ma.masked_equal(v, 999)
+
+
+def _masked_dataset(method, dtype=float):
+    """Create a dataset with 999 below the mask at the second point.
+
+    Apart from "numpy", the values are in a Dask array which does not tell that its chunks are masked.
+    """
+    import dask
+    import dask.array as da
+    import xarray as xr
+
+    vals = np.array([[1, 999], [3, 4]], dtype=dtype)
+    dims = ("latitude", "longitude")
+    coords = {"latitude": [10.0, 0.0], "longitude": [0.0, 10.0]}
+
+    if method == "numpy":
+        vals = _mask_999(vals)
+    elif method == "delayed":
+        vals = da.from_delayed(dask.delayed(_mask_999)(vals), shape=vals.shape, dtype=vals.dtype)
+    elif method == "map_blocks":
+        vals = da.from_array(vals, chunks=(1, 2)).map_blocks(_mask_999, meta=np.empty((0, 0), dtype=vals.dtype))
+
+    ds = xr.Dataset({"t": (dims, vals)}, coords=coords)
+    if method == "apply_ufunc":
+        ds = xr.apply_ufunc(_mask_999, ds.chunk(), dask="parallelized", output_dtypes=[vals.dtype])
+
+    return ds
+
+
+@pytest.mark.parametrize("method", ["numpy", "delayed", "map_blocks", "apply_ufunc"])
+@pytest.mark.parametrize(
+    "dtype,expected_dtype",
+    [("float64", "float64"), ("float32", "float32"), ("int64", "float64")],
+)
+def test_xarray_masked_values(method, dtype, expected_dtype):
+    f = from_object(_masked_dataset(method, dtype=dtype)).to_fieldlist()[0]
+
+    ref = np.array([[1.0, np.nan], [3.0, 4.0]])
+
+    for v in (
+        f.to_numpy(),
+        f.to_numpy(copy=False),
+        f.to_array(),
+        f.to_array(copy=False),
+        f.values.reshape(ref.shape),
+    ):
+        assert type(v) is np.ndarray
+        assert v.dtype == expected_dtype
+        np.testing.assert_array_equal(v, ref)
+
+    np.testing.assert_array_equal(f.to_xarray()["t"].values, ref)
+
+
+@pytest.mark.parametrize("dtype", ["float32", "int16"])
+def test_xarray_dask_values_without_mask(dtype):
+    import xarray as xr
+
+    vals = np.array([[1, 999], [3, 4]], dtype=dtype)
+    ds = xr.Dataset(
+        {"t": (("latitude", "longitude"), vals)},
+        coords={"latitude": [10.0, 0.0], "longitude": [0.0, 10.0]},
+    ).chunk()
+
+    v = from_object(ds).to_fieldlist()[0].to_numpy()
+    assert v.dtype == dtype
+    np.testing.assert_array_equal(v, vals)
+
+    # reading the values must not load the dataset itself
+    assert ds["t"].chunks is not None
+
+
+def test_xarray_dask_values_do_not_load_coordinates():
+    import dask
+    import dask.array as da
+
+    def _fail():
+        raise RuntimeError("the coordinate must not be loaded")
+
+    ds = _masked_dataset("delayed")
+    aux = da.from_delayed(dask.delayed(_fail)(), shape=(2, 2), dtype=float)
+    ds = ds.assign_coords(aux=(("latitude", "longitude"), aux))
+
+    ref = np.array([[1.0, np.nan], [3.0, 4.0]])
+    np.testing.assert_array_equal(from_object(ds).to_fieldlist()[0].to_numpy(), ref)
+    np.testing.assert_array_equal(from_object(ds["t"]).to_numpy(), ref)
 
 
 if __name__ == "__main__":

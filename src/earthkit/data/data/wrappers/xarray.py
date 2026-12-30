@@ -8,6 +8,8 @@
 #
 
 
+from earthkit.data.utils.array import compute_if_chunked
+
 from . import ObjectWrapperData
 
 
@@ -36,7 +38,7 @@ class XarrayData(ObjectWrapperData):
         -------
         numpy.ndarray
         """
-        v = data_array.to_numpy()
+        v = compute_if_chunked(data_array).to_numpy()
         if copy:
             v = v.copy()
         if dtype is not None:

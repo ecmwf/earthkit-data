@@ -59,3 +59,23 @@ def test_xarray_wrapper_to_numpy():
     ds = from_object(dataset)
     arr_2d = ds.to_numpy()
     assert arr_2d.shape == (1, 2, 3)
+
+
+@pytest.mark.no_eccodes
+@pytest.mark.parametrize("array", ["numpy", "dask"])
+def test_xarray_wrapper_to_numpy_masked_values(array):
+    import dask
+    import dask.array as da
+    import numpy as np
+    import xarray as xr
+
+    vals = np.ma.masked_equal([[1.0, 999.0], [3.0, 4.0]], 999.0)
+    if array == "dask":
+        # the Dask array does not tell that its chunk is masked
+        vals = da.from_delayed(dask.delayed(vals), shape=vals.shape, dtype=vals.dtype)
+
+    data_array = xr.DataArray(vals, dims=["x", "y"], name="var")
+    ref = np.array([[1.0, np.nan], [3.0, 4.0]])
+
+    np.testing.assert_array_equal(from_object(data_array).to_numpy(), ref)
+    np.testing.assert_array_equal(from_object(data_array.to_dataset()).to_numpy(), ref[np.newaxis])
