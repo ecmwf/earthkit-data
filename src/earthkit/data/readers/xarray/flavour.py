@@ -30,6 +30,7 @@ from earthkit.geo.grids.xarray import DefaultCoordinateGuesser as GeoDefaultCoor
 from earthkit.geo.grids.xarray import RulesCoordinateGuesser as GeoRulesCoordinateGuesser
 
 from .coordinates import (
+    _HYBRID_STANDARD_NAME,
     Coordinate,
     DateCoordinate,
     EnsembleCoordinate,
@@ -290,7 +291,15 @@ class DefaultCoordinateGuesser(GeoDefaultCoordinateGuesser, CoordinateGuesser):
         Optional[LevelCoordinate]
             The LevelCoordinate if matched, else None.
         """
-        if attributes.standard_name == "atmosphere_hybrid_sigma_pressure_coordinate":
+        # Hybrid model levels come in two layouts:
+        # - the (CMIP-style) CF atmosphere_hybrid_sigma_pressure_coordinate is the dimension
+        #   coordinate itself: it is the level coordinate
+        # - the levels are the integer model_level_number dimension coordinate and the parametric
+        #   (atmosphere_hybrid_sigma_pressure_coordinate) coordinate is an auxiliary coordinate of
+        #   this dimension, it is decoded and attached to it. It must never be a level coordinate,
+        #   so only a dimension coordinate matches here (an auxiliary coordinate has other dims
+        #   than its own name).
+        if attributes.standard_name == _HYBRID_STANDARD_NAME:
             return LevelCoordinate(c, "ml")
 
         if attributes.standard_name == "model_level_number":
@@ -311,8 +320,10 @@ class DefaultCoordinateGuesser(GeoDefaultCoordinateGuesser, CoordinateGuesser):
             # uses the MARS vocabulary and check for the "levtype" attribute to determine the
             # level type. If not specified, we default to "pl".
             # TODO: justify that level can be treated in the same way as levelist
+            # this is the only rule where the levtype attribute is read: the source of the type
+            # is told to the level coordinate, as it is needed to word the warning of decode_hybrid_levels()
             levtype = c.attrs.get("levtype", "pl")
-            return LevelCoordinate(c, levtype)
+            return LevelCoordinate(c, levtype, levtype_source="attribute")
 
         if attributes.name == "vertical" and attributes.units == "hPa":
             return LevelCoordinate(c, "pl")
@@ -450,6 +461,7 @@ class FlavourCoordinateGuesser(GeoRulesCoordinateGuesser, CoordinateGuesser):
             return LevelCoordinate(
                 c,
                 self._levtype(c, attributes),
+                levtype_source="flavour",
             )
 
         return None

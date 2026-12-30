@@ -264,8 +264,10 @@ _defs = {
     "HYBRID": {
         "name": "hybrid",
         "abbreviation": "ml",
-        "standard_name": "atmosphere_hybrid_sigma_pressure_coordinate",
-        "long_name": "hybrid level",
+        # The level values are model level numbers. The CF parametric coordinate
+        # (atmosphere_hybrid_sigma_pressure_coordinate) is a separate auxiliary coordinate.
+        "standard_name": "model_level_number",
+        "long_name": "model level number",
         "units": None,
         "layer": False,
         "positive": POSITIVE_DOWN,
