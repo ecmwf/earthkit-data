@@ -237,7 +237,7 @@ class CodesHandle(eccodes.Message):
             return super().get(name, ktype=ktype, **kwargs)
         else:
             # this will throw if name is not available
-            return super()._get(name, ktype=ktype)
+            return self._get(name, ktype=ktype)
 
     def get_string(self, name):
         return self.get(name, ktype=str)

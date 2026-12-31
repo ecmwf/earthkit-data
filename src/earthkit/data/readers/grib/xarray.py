@@ -19,12 +19,19 @@ class ItemWrapperForCfGrib:
     def __init__(self, item, ignore_keys=[]):
         self.item = item
         self.ignore_keys = ignore_keys
+        self.values_used = False
 
     def __getitem__(self, n):
         if n in self.ignore_keys:
             return None
         if n == "values":
+            self.values_used = True
             return self.item.values
+        if n == "alternativeRowScanning" and self.values_used:
+            # cfgrib asks for it after "values" to find out if it has to reverse every second row
+            grib = self.item._get_grib()
+            if grib is not None and grib.handle.alternating_rows_shape():
+                return 0  # they are in order already
         return self.item.get(f"metadata.{n}", raise_on_missing=True)
 
 
