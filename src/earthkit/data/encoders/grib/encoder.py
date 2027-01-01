@@ -738,6 +738,23 @@ class GribEncoder(Encoder):
 
         LOG.debug("GribOutput.metadata %s", metadata)
 
+        if values is None:
+            self._keep_row_order(handle, metadata)
+
+        self._set_keys(handle, metadata)
+
+        if values is not None:
+            # the NaN handling of the encoder lives in the one code path of
+            # GribCodesHandle.set_values: with check_nans=True it replaces NaN
+            # with a collision-free marker, sets the transient "missingValue" key
+            # and turns on the bitmap; with check_nans=False the values are passed
+            # to ecCodes as they are.
+            handle.set_values(values, check_nans=check_nans, missing_value=missing_value)
+
+        return handle
+
+    @staticmethod
+    def _set_keys(handle, metadata):
         single = {}
         multiple = {}
         for k, v in metadata.items():
@@ -762,18 +779,26 @@ class GribEncoder(Encoder):
                 for k, v in single.items():
                     handle.set(k, v)
 
-        for k, v in multiple.items():
-            handle.set(k, v)
+        # "values" last: the other keys can change the order of its rows
+        for k in sorted(multiple, key=lambda k: k == "values"):
+            handle.set(k, multiple[k])
 
-        if values is not None:
-            # the NaN handling of the encoder lives in the one code path of
-            # GribCodesHandle.set_values: with check_nans=True it replaces NaN
-            # with a collision-free marker, sets the transient "missingValue" key
-            # and turns on the bitmap; with check_nans=False the values are passed
-            # to ecCodes as they are.
-            handle.set_values(values, check_nans=check_nans, missing_value=missing_value)
+    def _keep_row_order(self, handle, metadata):
+        """Store the values in ``handle`` in the order they need to have once ``metadata`` is set.
 
-        return handle
+        See :meth:`GribCodesHandle.alternating_rows_shape`.
+        """
+        if not handle.has_alternating_rows() and not any("scanning" in k.lower() for k in metadata):
+            return
+        if metadata.get("swapScanningAlternativeRows"):
+            return  # ecCodes moves the values itself
+
+        # edition, gridType, gridSpec and others can change the order too, so try it on a copy
+        copy = handle.clone()
+        self._set_keys(copy, {k: v for k, v in metadata.items() if k != "values"})
+        new_shape = copy.alternating_rows_shape()
+        if new_shape != handle.alternating_rows_shape():
+            handle.change_row_order(new_shape)
 
     def _update_metadata_from_field(self, field, metadata):
         if "stepRange" in metadata:

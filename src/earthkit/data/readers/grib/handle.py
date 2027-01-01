@@ -109,6 +109,19 @@ def _marker_collides(values, marker):
     return bool(np.any(values == marker))
 
 
+def _reverse_alternate_rows(values, shape):
+    """Return a copy of the 1D array ``values`` with every second row reversed.
+
+    Doing it twice gives back the original, so it is used for reading and for writing. ``values`` is
+    returned as it is when ``shape`` is None or doesn't fit.
+    """
+    if shape is None or values.size != math.prod(shape):
+        return values
+    rows = values.reshape(shape).copy()
+    rows[1::2] = rows[1::2, ::-1]
+    return rows.ravel()
+
+
 class GribCodesFloatArrayAccessor:
     HAS_FLOAT_SUPPORT = None
     KEY = None
@@ -187,6 +200,24 @@ class GribCodesHandle(CodesHandle):
                         return kwargs.get("default", None)
 
         return super().get(name, ktype, **kwargs)
+
+    def _get(self, name, ktype=None):
+        return self._reverse_rows_of(name, super()._get(name, ktype=ktype))
+
+    def get_array(self, name):
+        return self._reverse_rows_of(name, super().get_array(name))
+
+    def set_array(self, name, value):
+        return super().set_array(name, self._reverse_rows_of(name, value))
+
+    def _reverse_rows_of(self, name, value):
+        """Return ``value``, with every second row reversed if ``name`` is "values" and the rows alternate.
+
+        "bitmap" and "codedValues" belong together and stay as they are in the message.
+        """
+        if name.partition(":")[0] == "values" and np.ndim(value) > 0:
+            return _reverse_alternate_rows(np.asarray(value).ravel(), self.alternating_rows_shape())
+        return value
 
     def get_md5GridSection(self):
         # Special case because:
@@ -267,7 +298,48 @@ class GribCodesHandle(CodesHandle):
         if has_missing:
             # putmask is faster than boolean-index assignment when many values are missing
             np.putmask(vals, vals == CodesHandle.MISSING_VALUE, np.nan)
-        return vals
+        return _reverse_alternate_rows(vals, self.alternating_rows_shape())
+
+    def has_alternating_rows(self):
+        """Return the flag of the message, whatever the grid is."""
+        try:
+            # a raw codes_get(): this is all that most messages need
+            return bool(eccodes.codes_get(self._handle, "alternativeRowScanning"))
+        except eccodes.KeyValueNotFoundError:
+            return False  # GRIB1, or not a grid with rows
+
+    def alternating_rows_shape(self):
+        """Return the shape (nj, ni) of the grid if every second row is stored from its end to its start, else None.
+
+        NOAA stores the National Blend of Models and NDFD like this. ecCodes returns "values" as they
+        are stored, but in "latitudes" and "longitudes" every row goes the same way. Only the grids
+        where codes_grib_get_data() takes the flag into account as well are considered.
+        """
+        if not self.has_alternating_rows():
+            return None
+        if self.get("scanningMode") & 0b11110000 == 0b01010000 and self.get("gridType", default=None) in (
+            "lambert",
+            "mercator",
+            "polar_stereographic",
+        ):
+            shape = self.get("Nj"), self.get("Ni")
+            return shape if min(shape) > 1 else None
+        return None
+
+    def change_row_order(self, shape):
+        """Store the values as a grid with this `alternating_rows_shape` needs them. The keys stay as they are."""
+        missing_value = eccodes.codes_get(self._handle, "missingValue", ktype=float)
+        num_missing = eccodes.codes_get(self._handle, "numberOfMissing")
+        marker = float(CodesHandle.MISSING_VALUE)
+        while True:
+            eccodes.codes_set(self._handle, "missingValue", marker)
+            vals = eccodes.codes_get_values(self._handle)
+            if np.count_nonzero(vals == marker) <= num_missing:
+                break
+            marker = float(np.nextafter(marker, 0.0))  # it is a valid value of this field, so take another one
+        vals = _reverse_alternate_rows(vals, self.alternating_rows_shape())
+        eccodes.codes_set_values(self._handle, _reverse_alternate_rows(vals, shape))
+        eccodes.codes_set(self._handle, "missingValue", missing_value)
 
     def _has_missing_checks(self, vals):
         """Detection fallback for ecCodes versions without "missingValuesPresent"."""
@@ -294,8 +366,13 @@ class GribCodesHandle(CodesHandle):
     # def get_data_points(self):
     #     return eccodes.codes_grib_get_data(self._handle)
 
+    def set(self, name, value):
+        return super().set(name, self._reverse_rows_of(name, value))
+
     def set_values(self, values, check_nans=False, missing_value=None, check_size=False):
         """Set the values in the handle.
+
+        ``values`` are in the order of the latitudes and longitudes, like those of `get_values`.
 
         When ``check_nans`` is True, NaNs are encoded as GRIB missing values
         with a bitmap. Otherwise they are passed to ecCodes as they are, which
@@ -359,7 +436,7 @@ class GribCodesHandle(CodesHandle):
                     eccodes.codes_set(self._handle, "bitmapPresent", 1)
             else:
                 values = np.asarray(values).flatten()
-            eccodes.codes_set_values(self._handle, values)
+            eccodes.codes_set_values(self._handle, _reverse_alternate_rows(values, self.alternating_rows_shape()))
         except ValueError:
             # the errors raised by this method, which are meant to be seen by
             # the user as they are. EcCodes errors are not ValueError
